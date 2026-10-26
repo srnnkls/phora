@@ -310,6 +310,12 @@ pub enum SyncWarning {
         change: LocalChange,
         reason: RemovalReason,
     },
+    /// A relocated artifact's previous copy was modified, so it stays where it was.
+    RelocatedCopyKept {
+        source: String,
+        artifact: String,
+        path: PathBuf,
+    },
     CrossDeviceFallback {
         destination: PathBuf,
     },
