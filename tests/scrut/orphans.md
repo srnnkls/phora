@@ -109,7 +109,7 @@ Sources
 
 Warnings
   ! source `dotfiles` is bound by no target or build
-  ! 2 orphaned record(s) no longer in config — run `phora list --orphans` to inspect, `phora sync --prune` to remove
+  ! 2 orphaned record(s) — run `phora list --orphans` to inspect, `phora sync --prune` to remove
 
 ✓ Up to date · no targets · <T>
 ```
@@ -254,4 +254,109 @@ lint:
 ```scrut
 $ cat restructured/lint/rules.toml
 [rules]
+```
+
+## A still-bound source's deselected artifacts are orphans too
+
+A binding that stops emitting an artifact leaves its record behind just like a
+removed target does. A fresh project binds `proj` with a `take` rename, a
+literal leaf and a directory subtree.
+
+```scrut
+$ mkdir -p deselect && cd deselect && printf 'version = 1\n\n[sources.proj]\npath = "../src-proj"\nbranch = "main"\ninclude = ["editor", "lint", "README.md"]\n\n[targets.t]\npath = "out"\nlayout = "flat"\n\n[targets.t.sources.proj]\ncollapse = false\ntake = [{ "README.md" = "README.tmpl.md" }, "lint/rules.toml", "editor/"]\n' > phora.toml && phora sync 2>&1 | normalize | tail -n 1
+✓ Synced 1 target · 4 added · <T>
+```
+
+Changing the rename destination deploys the new name. Plain sync keeps the old
+file and warns about it.
+
+```scrut
+$ sed -i.bak 's/README.tmpl.md/NOTES.md/' phora.toml && phora sync 2>&1 | normalize
+phora sync  ~/deselect
+
+Sources
+  ✓ proj  local ../src-proj @ main  cached <T>
+
+Targets
+  ✓ proj → t  out  1 added
+    + NOTES.md
+
+Warnings
+  ! 1 orphaned record(s) — run `phora list --orphans` to inspect, `phora sync --prune` to remove
+
+✓ Synced 1 target · 1 added · 3 unchanged · <T>
+```
+
+```scrut
+$ test -e out/README.tmpl.md && echo old-file-kept
+old-file-kept
+```
+
+```scrut
+$ phora list --orphans 2>&1 | normalize
+orphaned records:
+  proj/README.tmpl.md  out/README.tmpl.md  [was t]  no longer selected
+```
+
+A narrowed `take` and a narrowed `include` deselect leaves the same way.
+
+```scrut
+$ sed -i.bak -e 's/, "lint\/rules.toml"//' -e 's/"editor", "lint", /"lint", /' phora.toml && phora sync 2>&1 | normalize | grep orphaned
+  ! 4 orphaned record(s) — run `phora list --orphans` to inspect, `phora sync --prune` to remove
+```
+
+```scrut
+$ phora list --orphans 2>&1 | normalize
+orphaned records:
+  proj/README.tmpl.md  out/README.tmpl.md  [was t]  no longer selected
+  proj/editor/init.lua  out/editor/init.lua  [was t]  no longer selected
+  proj/editor/lua/opts.lua  out/editor/lua/opts.lua  [was t]  no longer selected
+  proj/lint/rules.toml  out/lint/rules.toml  [was t]  no longer selected
+```
+
+A record of a removed target lists beside them with its own reason.
+
+```scrut
+$ printf '\n[targets.gone]\npath = "gone"\nsources = ["proj"]\n' >> phora.toml && phora sync >/dev/null 2>&1 && phora target rm --force gone >/dev/null 2>&1 && phora list --orphans 2>&1 | normalize
+orphaned records:
+  proj/README.md  gone/README.md  [was gone]  no longer in config
+  proj/lint  gone/lint  [was gone]  no longer in config
+  proj/README.tmpl.md  out/README.tmpl.md  [was t]  no longer selected
+  proj/editor/init.lua  out/editor/init.lua  [was t]  no longer selected
+  proj/editor/lua/opts.lua  out/editor/lua/opts.lua  [was t]  no longer selected
+  proj/lint/rules.toml  out/lint/rules.toml  [was t]  no longer selected
+```
+
+A locally modified orphan survives `--prune` as a skipped removal, so the warning
+keeps counting it.
+
+```scrut
+$ echo edited >> out/lint/rules.toml && phora sync --prune 2>&1 | normalize | grep -E 'orphaned|keeping'
+  ! keeping proj:lint/rules.toml (no longer selected) at out/lint/rules.toml: it was modified locally
+  ! 1 orphaned record(s) — run `phora list --orphans` to inspect, `phora sync --prune` to remove
+```
+
+```scrut
+$ phora list --orphans 2>&1 | normalize
+orphaned records:
+  proj/lint/rules.toml  out/lint/rules.toml  [was t]  no longer selected
+```
+
+A forced prune removes it, its own output carries no orphan warning, and the
+next listing is empty.
+
+```scrut
+$ phora sync --prune --force 2>&1 | normalize | grep -c orphaned
+0
+[1]
+```
+
+```scrut
+$ test -e out/lint/rules.toml || test -e out/README.tmpl.md || echo old-files-removed
+old-files-removed
+```
+
+```scrut
+$ phora list --orphans 2>&1 | normalize
+No orphaned records.
 ```

@@ -1,6 +1,6 @@
 //! Read-only commands over config and registry: `list`, `where`, `check-match`, `explain`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::config::transitive::Member;
@@ -28,7 +28,8 @@ use crate::sync::inspect::check_artifact_state;
 use crate::sync::state::StateStore;
 use crate::sync::transitive::ComposedTarget;
 use crate::sync::{
-    PreviewTargetPlan, SyncWarning, offered_leaves, preview_targets, resolved_remotes,
+    Emitted, OrphanReason, PreviewTargetPlan, SyncState, SyncWarning, offered_leaves,
+    preview_targets, resolved_remotes,
 };
 
 use super::render::{
@@ -66,18 +67,88 @@ pub(super) fn run_list(view: ListView) -> Result<()> {
         return Ok(());
     }
     let cache_git = cache_root_for(config.paths.cache.as_deref(), &cwd)?.join("git");
+    if view == ListView::Orphans {
+        let mut composed_config = config;
+        let emitted = match offline_emitted(&mut composed_config, &cwd, cache_git, &registry) {
+            Ok((emitted, unchecked)) => {
+                for source in unchecked {
+                    eprintln!("phora: {}", unchecked_source_warning(&source));
+                }
+                emitted
+            }
+            Err(error) => {
+                eprintln!("phora: deselected artifacts were not checked: {error}");
+                Emitted::default()
+            }
+        };
+        print_orphan_listings(&list_orphans(&composed_config, &registry, &emitted)?);
+        return Ok(());
+    }
     let mut composed_config = config.clone();
     let composed =
         inject_offline_graph(&mut composed_config, &cwd, cache_git.clone()).unwrap_or_default();
-    if view == ListView::Orphans {
-        print_orphan_listings(&list_orphans(&composed_config, &registry)?);
-    } else {
-        let backend = GitBackend::new(cache_git);
-        print_listings(&list_statuses_with_composed(
-            &config, &composed, &registry, &backend,
-        )?);
-    }
+    let backend = GitBackend::new(cache_git);
+    print_listings(&list_statuses_with_composed(
+        &config, &composed, &registry, &backend,
+    )?);
     Ok(())
+}
+
+fn unchecked_source_warning(source: &str) -> String {
+    format!(
+        "source `{source}`: not in the cache at its locked commit, so its deselected artifacts \
+         were not checked — run `phora sync` to fill the cache"
+    )
+}
+
+/// What each binding emits at its locked commit, projected offline from the cache, plus the
+/// sources with registry records whose bindings could not be projected.
+fn offline_emitted(
+    config: &mut Config,
+    cwd: &Path,
+    cache_git: std::path::PathBuf,
+    registry: &dyn StateStore,
+) -> Result<(Emitted, BTreeSet<String>)> {
+    let mut parsed = config.parsed_sources()?;
+    let mut remotes = resolved_remotes(config, &parsed)?;
+    let (base_lock, local_lock) = load_locks(cwd)?;
+    let lock = base_lock.map_or_else(
+        || local_lock.clone(),
+        |base| Some(merge_locks(&base, local_lock.as_ref())),
+    );
+    let backend = build_router(config, cache_git)?;
+    crate::sync::inject_composed_graph(config, &mut parsed, &mut remotes, &backend, lock.as_ref());
+    let plans = preview_targets(config, &parsed, &remotes, &backend, lock.as_ref(), false)?;
+    let recorded: BTreeSet<(String, String)> = registry
+        .all_artifacts()?
+        .into_iter()
+        .map(|record| (record.key.target, record.key.source))
+        .collect();
+    let mut emitted = Emitted::default();
+    let mut unchecked = BTreeSet::new();
+    for plan in &plans {
+        let Some(target) = config.targets.get(&plan.target) else {
+            continue;
+        };
+        for binding in target.resolve_sources(&parsed) {
+            let entries = || {
+                plan.entries
+                    .iter()
+                    .filter(|entry| entry.identity == binding.identity)
+            };
+            if entries().any(|entry| entry.state != SyncState::Synced) {
+                if recorded.contains(&(plan.target.clone(), binding.identity.to_owned())) {
+                    unchecked.insert(binding.source.to_owned());
+                }
+                continue;
+            }
+            emitted.check(&plan.target, binding.identity);
+            for entry in entries() {
+                emitted.emit(&plan.target, binding.identity, &entry.artifact);
+            }
+        }
+    }
+    Ok((emitted, unchecked))
 }
 
 pub(super) fn inject_offline_graph(
@@ -812,7 +883,7 @@ pub struct ComposedListing {
     pub artifacts: Vec<ArtifactStatus>,
 }
 
-/// A `phora list --orphans` row: a registry record whose target left config;
+/// A `phora list --orphans` row: a registry record config no longer deploys, and why;
 /// `path` is `None` for legacy records predating the persisted deploy root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanListing {
@@ -820,6 +891,7 @@ pub struct OrphanListing {
     pub source: String,
     pub artifact: String,
     pub path: Option<String>,
+    pub reason: OrphanReason,
 }
 
 /// One `phora source list` row: a source's name, its resolved remote, and refspec.
@@ -1046,20 +1118,26 @@ where
         .collect()
 }
 
-/// StateStore-driven orphan report: records whose target left config, each with
-/// its reconstructed on-disk path (or `None` for legacy records).
+/// StateStore-driven orphan report: records config no longer deploys, each with its
+/// reconstructed on-disk path (or `None` for legacy records) and its reason.
 ///
 /// # Errors
 ///
 /// Returns an error if the registry cannot be read.
-pub fn list_orphans(config: &Config, registry: &dyn StateStore) -> Result<Vec<OrphanListing>> {
-    Ok(crate::sync::orphan_records(config, registry)?
+pub(crate) fn list_orphans(
+    config: &Config,
+    registry: &dyn StateStore,
+    emitted: &Emitted,
+) -> Result<Vec<OrphanListing>> {
+    Ok(crate::sync::orphan_records(config, registry, emitted)?
         .into_iter()
-        .map(|record| OrphanListing {
-            path: crate::sync::orphan_artifact_path(&record).map(|p| p.display().to_string()),
-            target: record.key.target,
-            source: record.key.source,
-            artifact: record.key.artifact,
+        .map(|orphan| OrphanListing {
+            path: crate::sync::orphan_artifact_path(&orphan.record)
+                .map(|p| p.display().to_string()),
+            target: orphan.record.key.target,
+            source: orphan.record.key.source,
+            artifact: orphan.record.key.artifact,
+            reason: orphan.reason,
         })
         .collect())
 }

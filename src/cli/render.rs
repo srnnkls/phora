@@ -52,8 +52,8 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             to,
         } => format!("{source} → {target}: {from} → {to}"),
         SyncWarning::OrphanedRecords { count } => format!(
-            "{count} orphaned record(s) no longer in config — run `phora list --orphans` \
-             to inspect, `phora sync --prune` to remove"
+            "{count} orphaned record(s) — run `phora list --orphans` to inspect, \
+             `phora sync --prune` to remove"
         ),
         SyncWarning::RemovalsSkippedAfterFailures => {
             "skipping removals because some artifacts failed to deploy".to_owned()
@@ -299,24 +299,20 @@ pub(super) fn format_orphans(orphans: &[OrphanListing]) -> String {
         let _ = writeln!(out, "No orphaned records.");
         return out;
     }
-    let _ = writeln!(out, "orphaned records (no longer in config):");
+    let _ = writeln!(out, "orphaned records:");
     for orphan in orphans {
-        match &orphan.path {
-            Some(path) => {
-                let _ = writeln!(
-                    out,
-                    "  {}/{}  {path}  [was {}]",
-                    orphan.source, orphan.artifact, orphan.target
-                );
-            }
-            None => {
-                let _ = writeln!(
-                    out,
-                    "  {}/{}  path unknown (legacy record — no deploy root)  [was {}]",
-                    orphan.source, orphan.artifact, orphan.target
-                );
-            }
-        }
+        let path = orphan
+            .path
+            .as_deref()
+            .unwrap_or("path unknown (legacy record — no deploy root)");
+        let _ = writeln!(
+            out,
+            "  {}/{}  {path}  [was {}]  {}",
+            orphan.source,
+            orphan.artifact,
+            orphan.target,
+            orphan.reason.describe()
+        );
     }
     out
 }

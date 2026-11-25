@@ -63,9 +63,10 @@ pub use verify::{
 #[cfg(feature = "bench")]
 pub use resolve::resolve_sources_for_bench;
 
+pub use prune::OrphanReason;
 #[cfg(test)]
 use prune::prune_projected;
-pub(crate) use prune::{orphan_artifact_path, orphan_records};
+pub(crate) use prune::{Emitted, orphan_artifact_path, orphan_records};
 use request::SyncEvents;
 use resolve::{ResolvedSourceMap, resolve_sources};
 pub use stage::{StageRequest, StagedArtifact, StagedFile, stage_artifact};
@@ -960,8 +961,19 @@ fn cross_target_overlap_diagnostic(
     .sync()
 }
 
+/// Runs after apply, so it counts what this run left behind: every orphan on a plain sync, and
+/// under a prune only the removals it skipped, refused, or kept out of scope.
 fn notify_orphans<R: StateStore>(deploy: &DeployAll<'_, R>, events: &mut SyncEvents) -> Result<()> {
-    let count = orphan_records(deploy.config, deploy.registry)?.len();
+    let emitted = Emitted::from_projection(deploy.projection);
+    let count = orphan_records(deploy.config, deploy.registry, &emitted)?
+        .iter()
+        .filter(|orphan| {
+            !deploy
+                .dropped
+                .iter()
+                .any(|dropped| dropped.record.key == orphan.record.key)
+        })
+        .count();
     if count > 0 {
         events.push_warning(SyncWarning::OrphanedRecords { count });
     }
@@ -1383,9 +1395,7 @@ where
     }
     let mut had_failures = run.had_failures;
     let registry: &dyn StateStore = deploy.registry;
-    if deploy.input.options().prune_policy != PrunePolicy::RemoveOrphans {
-        notify_orphans(deploy, &mut run.events)?;
-    }
+    notify_orphans(deploy, &mut run.events)?;
 
     deploy.input.sink().phase_started(Phase::Hooks);
     let (hook_results, stripped_transitive_hooks) = run_all_hooks(

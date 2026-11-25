@@ -80,21 +80,102 @@ pub(crate) fn is_orphan(config: &Config, record: &ArtifactRecord) -> bool {
             .any(|offer| offer.source() == source)
 }
 
+/// Why config no longer deploys a recorded artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanReason {
+    /// Its target is gone, or its target no longer binds its source.
+    NotInConfig,
+    /// Its binding stands, but no longer emits the artifact.
+    Deselected,
+}
+
+impl OrphanReason {
+    #[must_use]
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::NotInConfig => "no longer in config",
+            Self::Deselected => RemovalReason::Pruned.describe(),
+        }
+    }
+}
+
+/// A registry record config no longer deploys, and why.
+#[derive(Debug, Clone)]
+pub(crate) struct Orphan {
+    pub(crate) record: ArtifactRecord,
+    pub(crate) reason: OrphanReason,
+}
+
+/// The artifacts each checked binding emits; a record of an unchecked binding is never deselected.
+#[derive(Debug, Default)]
+pub(crate) struct Emitted {
+    artifacts: BTreeSet<(String, String, String)>,
+    checked: BTreeSet<(String, String)>,
+}
+
+impl Emitted {
+    pub(crate) fn from_projection(projection: &Projection) -> Self {
+        let mut emitted = Self::default();
+        for target in &projection.targets {
+            for binding in &target.bindings {
+                emitted.check(&target.target, &binding.identity);
+                for artifact in &binding.artifacts {
+                    emitted.emit(
+                        &target.target,
+                        &binding.identity,
+                        artifact.materialization.published_key(),
+                    );
+                }
+            }
+        }
+        emitted
+    }
+
+    pub(crate) fn check(&mut self, target: &str, identity: &str) {
+        self.checked
+            .insert((target.to_owned(), identity.to_owned()));
+    }
+
+    pub(crate) fn emit(&mut self, target: &str, identity: &str, artifact: &str) {
+        self.artifacts
+            .insert((target.to_owned(), identity.to_owned(), artifact.to_owned()));
+    }
+
+    fn deselects(&self, record: &ArtifactRecord) -> bool {
+        let key = &record.key;
+        let binding = (key.target.clone(), key.source.clone());
+        self.checked.contains(&binding)
+            && !self
+                .artifacts
+                .contains(&(binding.0, binding.1, key.artifact.clone()))
+    }
+}
+
+/// Registry records config no longer deploys: binding-level orphans, plus leaves a still-bound
+/// binding no longer emits. Composed-target records are judged by their target's presence alone,
+/// and an ejected leaf is the user's, so it is never deselected.
 pub(crate) fn orphan_records(
     config: &Config,
     registry: &dyn StateStore,
-) -> Result<Vec<ArtifactRecord>> {
-    let mut orphans: Vec<ArtifactRecord> = registry
-        .all_artifacts()?
-        .into_iter()
-        .filter(|record| is_orphan(config, record))
-        .collect();
+    emitted: &Emitted,
+) -> Result<Vec<Orphan>> {
+    let mut orphans = Vec::new();
+    for record in registry.all_artifacts()? {
+        let reason = if is_orphan(config, &record) {
+            OrphanReason::NotInConfig
+        } else if !super::target::is_composed_target(&record.key.target)
+            && emitted.deselects(&record)
+            && !is_ejected(&record, registry)?
+        {
+            OrphanReason::Deselected
+        } else {
+            continue;
+        };
+        orphans.push(Orphan { record, reason });
+    }
     orphans.sort_by(|a, b| {
-        (&a.key.target, &a.key.source, &a.key.artifact).cmp(&(
-            &b.key.target,
-            &b.key.source,
-            &b.key.artifact,
-        ))
+        let (a, b) = (&a.record.key, &b.record.key);
+        (&a.target, &a.source, &a.artifact).cmp(&(&b.target, &b.source, &b.artifact))
     });
     Ok(orphans)
 }

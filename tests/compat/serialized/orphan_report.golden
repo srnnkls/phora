@@ -9,5 +9,5 @@ Sources
 
 Warnings
   ! source `dotfiles` is bound by no target or build
-  ! 2 orphaned record(s) no longer in config â run `phora list --orphans` to inspect, `phora sync --prune` to remove
+  ! 2 orphaned record(s) â run `phora list --orphans` to inspect, `phora sync --prune` to remove
 

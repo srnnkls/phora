@@ -211,7 +211,7 @@ fn sync_reports_the_deployment_of_a_source_removed_from_config() {
     let stderr = run_phora_ok(&project.root, &["sync"]);
 
     assert!(
-        stderr.contains("1 orphaned record(s) no longer in config"),
+        stderr.contains("1 orphaned record(s)"),
         "a plain sync names the orphan count; got:\n{stderr}"
     );
     assert!(project.stdout(&["list", "--orphans"]).contains("up/up"));
