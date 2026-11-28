@@ -1,6 +1,8 @@
 //! Random lifecycle sequences against the real binary, checked step by step for the invariants
 //! every command must keep: orphans stay visible, sync keeps pins, local edits and ejected files
-//! survive, `rm` leaves nothing behind, and a repeated sync changes nothing.
+//! survive, `rm` leaves nothing behind, and a repeated sync changes nothing. A sibling project
+//! sharing the state root is deleted, moved and recreated, and every sweep and `gc` must drop
+//! exactly its dead state dir and nothing a live project or the user still owns.
 #![cfg(unix)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +18,7 @@ use proptest::prelude::*;
 mod common;
 
 use common::{run_git, run_phora};
+use phora::sync::state::ProjectId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -63,6 +66,40 @@ enum Op {
     Narrow(usize, bool),
     Eject(usize),
     Uneject(usize),
+    SiblingSync,
+    SiblingDelete,
+    SiblingAside,
+    SiblingRestore,
+    SiblingRecreate,
+    Gc,
+    GcDryRun,
+    GcEject,
+}
+
+impl Op {
+    /// Whether the op runs a locked `sync` or `update` in the main project, or a `source rm`
+    /// that syncs because the removed source has records.
+    fn sweeps(self, configured: &BTreeSet<usize>, recorded: impl Fn(usize) -> bool) -> bool {
+        match self {
+            Op::Sync | Op::SyncPrune | Op::SyncForce | Op::Update | Op::Gc | Op::GcEject => true,
+            Op::Rm(i) => configured.contains(&i) && recorded(i),
+            _ => false,
+        }
+    }
+
+    fn leaves_main_alone(self) -> bool {
+        matches!(
+            self,
+            Op::SiblingSync
+                | Op::SiblingDelete
+                | Op::SiblingAside
+                | Op::SiblingRestore
+                | Op::SiblingRecreate
+                | Op::Gc
+                | Op::GcDryRun
+                | Op::GcEject
+        )
+    }
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -88,6 +125,14 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (source.clone(), any::<bool>()).prop_map(|(i, narrow)| Op::Narrow(i, narrow)),
         1 => source.clone().prop_map(Op::Eject),
         1 => source.prop_map(Op::Uneject),
+        1 => Just(Op::SiblingSync),
+        1 => Just(Op::SiblingDelete),
+        1 => Just(Op::SiblingAside),
+        1 => Just(Op::SiblingRestore),
+        1 => Just(Op::SiblingRecreate),
+        1 => Just(Op::Gc),
+        1 => Just(Op::GcDryRun),
+        1 => Just(Op::GcEject),
     ]
 }
 
@@ -116,6 +161,92 @@ fn serve(body: Arc<Mutex<Vec<u8>>>) -> String {
     format!("http://{address}/u.tar")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiblingRoot {
+    Present,
+    Aside,
+    Deleted,
+}
+
+/// A second project in the main project's state root. Its source lives inside its root and
+/// deploys by copy or link to `out` inside the root and, when `outside`, also to `away`.
+struct Sibling {
+    root: PathBuf,
+    aside: PathBuf,
+    away: PathBuf,
+    state_dir: PathBuf,
+    link: bool,
+    outside: bool,
+    status: SiblingRoot,
+    expect_dir: bool,
+}
+
+impl Sibling {
+    fn new(world: &Path, state_root: &Path, (link, outside): (bool, bool)) -> Self {
+        let root = world.join("sib");
+        let mut sibling = Self {
+            aside: world.join("sib.aside"),
+            away: world.join("away"),
+            state_dir: PathBuf::new(),
+            root,
+            link,
+            outside,
+            status: SiblingRoot::Present,
+            expect_dir: false,
+        };
+        sibling.create();
+        sibling.state_dir = state_root.join("projects").join(
+            ProjectId::for_path(&sibling.root)
+                .expect("sibling id")
+                .as_str(),
+        );
+        sibling
+    }
+
+    fn create(&self) {
+        let source = self.root.join("src");
+        fs::create_dir_all(&source).expect("sibling source");
+        fs::write(source.join("tool"), "tool\n").expect("sibling file");
+        run_git(&source, &["init", "-b", "main", "--template="]);
+        run_git(&source, &["add", "-A", "."]);
+        run_git(&source, &["commit", "-m", "s0"]);
+        let deploy = if self.link { "deploy = \"link\"\n" } else { "" };
+        let mut config = format!(
+            "version = 1\n\n[sources.s]\npath = \"src\"\nbranch = \"main\"\n{deploy}\
+             include = [\"tool\"]\n\n[targets.inner]\npath = \"out\"\nsources = [\"s\"]\n"
+        );
+        if self.outside {
+            let _ = write!(
+                config,
+                "\n[targets.outer]\npath = {:?}\nsources = [\"s\"]\n",
+                self.away.to_string_lossy()
+            );
+        }
+        fs::write(self.root.join("phora.toml"), config).expect("sibling config");
+    }
+
+    /// Whether a sweep finds the root deleted with links outside it that now dangle.
+    fn releases_links(&self) -> bool {
+        self.expect_dir && self.status != SiblingRoot::Present && self.link && self.outside
+    }
+
+    /// A deleted root keeps its dir only while a copy outside it remains and nothing ejects it.
+    fn swept(&mut self, eject: bool) {
+        let stranded = self.outside && !self.link;
+        if self.status != SiblingRoot::Present && (eject || !stranded) {
+            self.expect_dir = false;
+        }
+    }
+}
+
+/// The state and files an op may change, captured before it runs.
+struct Observed {
+    state_root: String,
+    main_dir: String,
+    main_deployed: String,
+    away: String,
+}
+
 /// What the test knows about config and the user's own changes; the binary owns everything else.
 struct World {
     _dir: tempfile::TempDir,
@@ -131,10 +262,13 @@ struct World {
     ejected: BTreeMap<PathBuf, String>,
     revision: usize,
     log: Vec<String>,
+    state_root: PathBuf,
+    main_dir: PathBuf,
+    sibling: Sibling,
 }
 
 impl World {
-    fn new(modes: [Mode; 2]) -> Self {
+    fn new(modes: [Mode; 2], sibling: (bool, bool)) -> Self {
         let dir = tempfile::tempdir().expect("world directory");
         let root = dir.path().canonicalize().expect("canonical root");
         let project = root.join("proj");
@@ -162,7 +296,12 @@ impl World {
         }
         let archive = Arc::new(Mutex::new(Vec::new()));
         let url = serve(Arc::clone(&archive));
-        let world = Self {
+        let state_root = project.join("state/phora");
+        let main_dir = state_root
+            .join("projects")
+            .join(ProjectId::for_path(&project).expect("project id").as_str());
+        let sibling = Sibling::new(&root, &state_root, sibling);
+        let mut world = Self {
             _dir: dir,
             root,
             project,
@@ -176,9 +315,13 @@ impl World {
             ejected: BTreeMap::new(),
             revision: 0,
             log: Vec::new(),
+            state_root,
+            main_dir,
+            sibling,
         };
         world.pack_archive();
         world.phora_ok(&["target", "add", "--path", TARGETS[0].1, TARGETS[0].0]);
+        world.sibling_sync();
         world
     }
 
@@ -241,7 +384,10 @@ impl World {
     }
 
     fn history(&self) -> String {
-        let mut out = format!("modes {:?}; steps:\n", self.modes);
+        let mut out = format!(
+            "modes {:?}; sibling link {} outside {}; steps:\n",
+            self.modes, self.sibling.link, self.sibling.outside
+        );
         for step in &self.log {
             let _ = writeln!(out, "  {step}");
         }
@@ -250,6 +396,18 @@ impl World {
 
     fn apply(&mut self, op: Op) {
         self.log.push(format!("{op:?}"));
+        let sweeps = op.sweeps(&self.configured, |i| self.recorded(i));
+        let releases = sweeps && self.sibling.releases_links();
+        let before = self.observe();
+        self.apply_op(op);
+        if sweeps {
+            self.sibling.swept(matches!(op, Op::GcEject));
+        }
+        self.check_invariants();
+        self.check_lifecycle(op, &before, releases);
+    }
+
+    fn apply_op(&mut self, op: Op) {
         match op {
             Op::Add(i) if !self.configured.contains(&i) => self.add(i),
             Op::Rm(i) if self.configured.contains(&i) => {
@@ -343,9 +501,167 @@ impl World {
                     ]);
                 }
             }
+            _ => self.apply_lifecycle(op),
+        }
+    }
+
+    fn apply_lifecycle(&mut self, op: Op) {
+        let status = self.sibling.status;
+        match op {
+            Op::SiblingSync if status == SiblingRoot::Present => self.sibling_sync(),
+            Op::SiblingDelete if status == SiblingRoot::Present => {
+                fs::remove_dir_all(&self.sibling.root).expect("delete sibling root");
+                self.sibling.status = SiblingRoot::Deleted;
+            }
+            Op::SiblingAside if status == SiblingRoot::Present => {
+                fs::rename(&self.sibling.root, &self.sibling.aside).expect("move sibling aside");
+                self.sibling.status = SiblingRoot::Aside;
+            }
+            Op::SiblingRestore if status == SiblingRoot::Aside => {
+                fs::rename(&self.sibling.aside, &self.sibling.root).expect("restore sibling");
+                self.sibling.status = SiblingRoot::Present;
+            }
+            Op::SiblingRecreate if status != SiblingRoot::Present => {
+                if status == SiblingRoot::Aside {
+                    fs::remove_dir_all(&self.sibling.aside).expect("discard moved sibling");
+                }
+                self.sibling.create();
+                self.sibling.status = SiblingRoot::Present;
+            }
+            Op::Gc => {
+                self.phora_ok(&["gc"]);
+            }
+            Op::GcDryRun => {
+                self.phora_ok(&["gc", "--dry-run"]);
+            }
+            Op::GcEject => {
+                self.phora_ok(&["gc", "--eject", "--yes"]);
+            }
             _ => {}
         }
-        self.check_invariants();
+    }
+
+    /// Syncs the sibling in the shared state root; `--force` adopts files a dropped dir left.
+    fn sibling_sync(&mut self) {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_phora"))
+            .current_dir(&self.sibling.root)
+            .args(["sync", "--force"])
+            .env("HOME", self.project.join("home"))
+            .env("XDG_CACHE_HOME", self.project.join("cache"))
+            .env("XDG_STATE_HOME", self.project.join("state"))
+            .output()
+            .expect("run phora");
+        assert!(
+            output.status.success(),
+            "sibling sync failed\n{}{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            self.history()
+        );
+        self.sibling.expect_dir = true;
+    }
+
+    /// Whether `source rm` of source `i` finds records to prune, and so runs a sync.
+    fn recorded(&self, i: usize) -> bool {
+        let (name, kind) = SOURCES[i];
+        let non_empty = |dir: PathBuf| fs::read_dir(dir).is_ok_and(|mut e| e.next().is_some());
+        fs::read_dir(self.main_dir.join("targets")).is_ok_and(|targets| {
+            targets.filter_map(Result::ok).any(|target| {
+                let artifacts = target.path().join("artifacts");
+                let composed =
+                    kind == Kind::Package && TARGETS.iter().all(|(t, _)| target.file_name() != *t);
+                if composed {
+                    non_empty(artifacts)
+                } else {
+                    non_empty(artifacts.join(name))
+                }
+            })
+        })
+    }
+
+    fn observe(&self) -> Observed {
+        let away = describe(&self.sibling.away)
+            .lines()
+            .filter(|line| !line.ends_with('/'))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        Observed {
+            state_root: describe(&self.state_root),
+            main_dir: describe(&self.main_dir),
+            main_deployed: TARGETS
+                .iter()
+                .map(|(_, path)| describe(&self.project.join(path)))
+                .collect(),
+            away,
+        }
+    }
+
+    fn check_lifecycle(&self, op: Op, before: &Observed, releases: bool) {
+        let after = self.observe();
+        let sibling = &self.sibling;
+        assert_eq!(
+            sibling.state_dir.is_dir(),
+            sibling.expect_dir,
+            "sibling state dir {} after {op:?} (root {:?}, link {}, outside {})\n{}\n{}",
+            sibling.state_dir.display(),
+            sibling.status,
+            sibling.link,
+            sibling.outside,
+            after.state_root,
+            self.history()
+        );
+        let trash: Vec<_> = fs::read_dir(self.state_root.join("trash"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.file_name())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            trash.is_empty(),
+            "trash holds {trash:?} after {op:?}\n{}",
+            self.history()
+        );
+        if self.main_dir.exists() {
+            assert!(
+                self.main_dir.join("project.toml").is_file(),
+                "the main state dir records no root after {op:?}\n{}\n{}",
+                after.main_dir,
+                self.history()
+            );
+        }
+        if op.leaves_main_alone() {
+            assert_eq!(
+                after.main_dir,
+                before.main_dir,
+                "{op:?} changed the live main state dir\n{}",
+                self.history()
+            );
+            assert_eq!(
+                after.main_deployed,
+                before.main_deployed,
+                "{op:?} changed the main project's deployed files\n{}",
+                self.history()
+            );
+        }
+        if matches!(op, Op::GcDryRun) {
+            assert_eq!(
+                after.state_root,
+                before.state_root,
+                "gc --dry-run changed the state root\n{}",
+                self.history()
+            );
+        }
+        if !matches!(op, Op::SiblingSync) {
+            let expected = if releases { "" } else { before.away.as_str() };
+            assert_eq!(
+                after.away,
+                expected,
+                "{op:?} changed files outside the sibling root beyond its dangling links\n{}",
+                self.history()
+            );
+        }
     }
 
     fn add(&mut self, i: usize) {
@@ -747,9 +1063,10 @@ proptest! {
     #[test]
     fn lifecycle_sequences_keep_the_invariants(
         modes in [mode(), mode()],
+        sibling in (any::<bool>(), any::<bool>()),
         ops in proptest::collection::vec(op(), 1..24),
     ) {
-        let mut world = World::new(modes);
+        let mut world = World::new(modes, sibling);
         for op in ops {
             world.apply(op);
         }
