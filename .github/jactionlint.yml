@@ -1,0 +1,2 @@
+# cargo-dist writes release.yml; dist-workspace.toml is where it changes.
+generated-files: skip
