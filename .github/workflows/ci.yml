@@ -14,30 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint-test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-        with:
-          experimental: true
-          install: true
-          # unit jobs only need rust; skip the integration-only tools.
-          install_args: rust
-          cache: true
-      - uses: Swatinem/rust-cache@v2
-      # mise caches the toolchain but not its rustup components; add them every
-      # run so a cache hit can't leave clippy/rustfmt missing (idempotent).
-      - run: mise exec -- rustup component add clippy rustfmt
-      - run: ./scripts/arch-check.sh .
-      - run: mise run lint
-      - run: mise run test
-
-  integration:
+  gate:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -46,10 +23,6 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-        with:
-          experimental: true
-          install: true
-          cache: true
       - uses: Swatinem/rust-cache@v2
-      - run: mise run test-integration
+      - uses: jdx/mise-action@v5
+      - run: mise run loqui:check
