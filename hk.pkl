@@ -6,9 +6,6 @@ local rustGlob = List("**/*.rs", "Cargo.toml", "Cargo.lock")
 local testGlob = List("**/*.rs", "Cargo.toml", "Cargo.lock", "README.md", "AGENTS.md", "docs/**", "scripts/**", ".github/**", "hk.pkl")
 local scrutGlob = List("src/**/*.rs", "tests/scrut/*.md", "tests/scrut/_setup.sh", "Cargo.toml", "Cargo.lock")
 
-// Git exports GIT_DIR and its kin to hooks; left set, the suites' git commands act on this repository.
-local unsetGitEnv = "unset $(git rev-parse --local-env-vars); "
-
 local fast = new Mapping<String, Step> {
   ["arch-check"] {
     glob = List("src/**/*.rs", "scripts/arch-check.sh")
@@ -30,11 +27,11 @@ hooks = gate.standard(
   new Mapping<String, Step> {
     ["test"] {
       glob = testGlob
-      check = unsetGitEnv + "cargo test"
+      check = "cargo test"
     }
     ["integration"] {
       glob = scrutGlob
-      check = unsetGitEnv + "mise run test-integration"
+      check = "mise run test-integration"
     }
   },
   new Mapping<String, Step> {

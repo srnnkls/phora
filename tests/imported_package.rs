@@ -17,7 +17,7 @@ fn write(path: &Path, body: &str) {
 
 fn git(repository: &Path, args: &[&str]) {
     common::assert_sandboxed(repository);
-    let result = Command::new("git")
+    let result = common::git_command()
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -44,7 +44,7 @@ fn git(repository: &Path, args: &[&str]) {
 }
 
 fn revision(repository: &Path) -> String {
-    let result = Command::new("git")
+    let result = common::git_command()
         .args(["rev-parse", "HEAD"])
         .current_dir(repository)
         .output()

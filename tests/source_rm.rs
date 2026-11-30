@@ -122,7 +122,7 @@ impl Project {
 }
 
 fn worktree_list(mirror: &Path) -> String {
-    let output = std::process::Command::new("git")
+    let output = common::git_command()
         .args(["-C"])
         .arg(mirror)
         .args(["worktree", "list"])

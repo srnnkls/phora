@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::str::FromStr as _;
 use std::time::UNIX_EPOCH;
 
@@ -88,7 +87,7 @@ fn line_diff(old: &str, new: &str) -> String {
 /// `true` iff production (`src/`, `Cargo.toml`, `Cargo.lock`) is byte-identical to the
 /// pinned baseline. `None` when git cannot answer, so regeneration fails closed.
 fn production_matches_baseline() -> Option<bool> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args([
             "diff",
             "--quiet",
@@ -114,7 +113,7 @@ fn production_matches_baseline() -> Option<bool> {
 /// so regeneration fails closed. `None` only when git confirms production is clean; untracked
 /// compatibility fixtures and edited test harnesses outside the pathspec stay permitted.
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = match Command::new("git")
+    let out = match common::git_command()
         .args([
             "status",
             "--porcelain",
@@ -248,7 +247,7 @@ fn sn(name: &str) -> SourceName {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -309,7 +308,7 @@ fn build_staging_fixture() -> StagingFixture {
     let src = TempDir::new().expect("src tempdir");
     build_source_repo(src.path());
 
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(src.path())
         .args(["rev-parse", "HEAD"])
         .output()
@@ -660,7 +659,7 @@ fn build_extended_fixture() -> StagingFixture {
     let src = TempDir::new().expect("src tempdir");
     build_extended_source_repo(src.path());
 
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(src.path())
         .args(["rev-parse", "HEAD"])
         .output()

@@ -8,7 +8,7 @@ mod common;
 
 fn git(directory: &Path, args: &[&str]) {
     common::assert_sandboxed(directory);
-    let output = Command::new("git")
+    let output = common::git_command()
         .current_dir(directory)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

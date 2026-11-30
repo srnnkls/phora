@@ -1,7 +1,6 @@
 //! ARCH-004 zero-churn pin: source digests stay byte-identical across the cleanup refactor.
 
 use std::path::Path;
-use std::process::Command;
 use std::str::FromStr;
 
 use phora::source::SourceName;
@@ -20,7 +19,7 @@ mod common;
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let status = Command::new("git")
+    let status = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

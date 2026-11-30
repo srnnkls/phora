@@ -18,7 +18,7 @@ const MATERIALIZED_MTIME: i64 = 1_700_000_000;
 
 fn git_output(cwd: &Path, args: &[&str]) -> Output {
     common::assert_sandboxed(cwd);
-    Command::new("git")
+    common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

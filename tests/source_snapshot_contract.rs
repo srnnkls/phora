@@ -34,7 +34,7 @@ fn write(path: &Path, body: &[u8]) {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -52,7 +52,7 @@ fn git(cwd: &Path, args: &[&str]) {
 }
 
 fn rev_parse_head(cwd: &Path) -> String {
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(["rev-parse", "HEAD"])
         .output()
@@ -112,7 +112,7 @@ fn line_diff(old: &str, new: &str) -> String {
 }
 
 fn current_head() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(["rev-parse", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -124,7 +124,7 @@ fn current_head() -> Option<String> {
 }
 
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(["status", "--porcelain", "--untracked-files=no"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

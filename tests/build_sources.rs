@@ -16,7 +16,7 @@ fn write(path: &Path, text: &str) {
 
 fn git(path: &Path, args: &[&str]) {
     common::assert_sandboxed(path);
-    let out = Command::new("git")
+    let out = common::git_command()
         .args([
             "-c",
             "core.hooksPath=/dev/null",

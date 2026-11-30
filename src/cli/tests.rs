@@ -5561,7 +5561,7 @@ fn preview_selectors_are_long_flags_not_positionals() {
 fn git_init_with_template(dir: &std::path::Path, body: &[u8]) -> String {
     let run = |args: &[&str]| {
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let status = std::process::Command::new("git")
+        let status = crate::sync::state::locking::git_command()
             .current_dir(dir)
             .args(args)
             .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00 +0000")

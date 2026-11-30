@@ -1,7 +1,6 @@
 use super::*;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -125,7 +124,7 @@ fn resolved_worktree_map(store: &dyn SourceStore, name: &str, root: &Path) -> Re
 fn run_git(cwd: &Path, args: &[&str]) {
     crate::sync::state::locking::assert_git_sandboxed(cwd);
     let _serial = crate::sync::state::locking::guard_git_fork();
-    let out = Command::new("git")
+    let out = crate::sync::state::locking::git_command()
         .args(args)
         .current_dir(cwd)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -148,7 +147,7 @@ fn run_git(cwd: &Path, args: &[&str]) {
 )]
 fn rev_parse(cwd: &Path, rev: &str) -> String {
     let _serial = crate::sync::state::locking::guard_git_fork();
-    let out = Command::new("git")
+    let out = crate::sync::state::locking::git_command()
         .args(["rev-parse", rev])
         .current_dir(cwd)
         .output()
@@ -160,7 +159,7 @@ fn rev_parse(cwd: &Path, rev: &str) -> String {
 fn git_show_path(cwd: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
     let _serial = crate::sync::state::locking::guard_git_fork();
     let spec = format!("{commit}:{path}");
-    let output = Command::new("git")
+    let output = crate::sync::state::locking::git_command()
         .args(["show", spec.as_str()])
         .current_dir(cwd)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
