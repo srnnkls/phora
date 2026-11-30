@@ -216,14 +216,14 @@ fn t031_public_surface_oracle_rejects_forbidden_aliases_and_reexports() {
             "forbidden public compatibility surface must be detected: {source}"
         );
     }
-    assert!(
+    assert_eq!(
         forbidden_top_level_public_reexports(
             "// pub use source as backend;\n\
          const TEXT: &str = \"pub use source as backend;\";\n\
          pub(crate) use source as backend;\n\
          mod private { pub use crate::source as backend; }"
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
 }
 
@@ -292,6 +292,6 @@ fn t031_crate_doc_golden_rejects_contradictions_swaps_and_nested_docs() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert!(crate_docs(&nested_only).is_empty());
+    assert_eq!(crate_docs(&nested_only), "");
     assert!(!crate_docs_are_canonical(&nested_only));
 }

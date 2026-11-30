@@ -490,6 +490,6 @@ mod tests {
         let run = sink.run();
         assert!(run.deploy.reported);
         assert_eq!(run.deploy.targets["home"].changes.len(), 1);
-        assert!(run.deploy.targets["bin"].changes.is_empty());
+        assert_eq!(run.deploy.targets["bin"].changes, Vec::<Change>::new());
     }
 }

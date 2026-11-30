@@ -12708,11 +12708,9 @@ fn failing_pre_sync_aborts_before_missing_source_resolution() {
     assert_eq!(out.hook_results[0].scope, HookScope::PreSync);
     assert_eq!(out.hook_results[0].status, HookStatus::Failure);
     assert!(out.base_lock.sources.is_empty());
-    assert!(
-        fx.registry
-            .all_artifacts()
-            .expect("read registry")
-            .is_empty()
+    assert_eq!(
+        fx.registry.all_artifacts().expect("read registry"),
+        Vec::<ArtifactRecord>::new()
     );
     assert!(!generated.exists());
     assert!(!td.target_path().exists());
@@ -17988,7 +17986,10 @@ mod state_lifecycle_removal {
             dir.path().as_path().join("project.toml").is_file(),
             "a re-classified dir is kept"
         );
-        assert!(trash_entries(dir.root().path().as_path()).is_empty());
+        assert_eq!(
+            trash_entries(dir.root().path().as_path()),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
