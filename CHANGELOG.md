@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1](https://github.com/srnnkls/phora/compare/v0.6.0...v0.6.1) - 2026-12-05
+
+### Features
+
+- *(cli)* Add phora gc
+- *(sync)* Sweep dead state dirs before the sync summary
+- *(state)* Remove a state dir through lock, re-probe and trash
+- *(state)* Probe state dirs and classify them
+- *(state)* Record the project root and register custom state roots
+- *(state)* Add the state-lifecycle domain model
+
+### Bug Fixes
+
+- *(deps)* Bump zip to 9.9 and patch advisory-flagged lock entries ([#158](https://github.com/srnnkls/phora/pull/158))
+- *(sync)* Capture build and hook child output ([#152](https://github.com/srnnkls/phora/pull/152))
+
+### Documentation
+
+- Document the state lifecycle and phora gc
+
+### Testing
+
+- *(lifecycle)* Model a sibling project's root lifecycle and gc
+- *(gc)* Seed content objects where the filesystem cannot reflink
+
+### Miscellaneous Tasks
+
+- *(release)* Build aarch64-apple-darwin on macos-15
+
+[0.6.1]: https://github.com/srnnkls/phora/compare/0.6.0..0.6.1
+
 ## [0.6.0](https://github.com/srnnkls/phora/compare/v0.5.0...v0.6.0) - 2026-11-13
 
 ### Features
