@@ -52,7 +52,7 @@ fn golden_dir() -> PathBuf {
 
 /// `git rev-parse HEAD`, or `None` when git is unavailable / not a repo.
 fn current_head() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(["rev-parse", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -99,7 +99,7 @@ fn line_diff(old: &str, new: &str) -> String {
 }
 
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(["status", "--porcelain", "--untracked-files=no"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -178,7 +178,7 @@ fn assert_golden(name: &str, actual: &str) {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -808,7 +808,7 @@ struct DigestFixture {
 fn build_digest_fixture() -> DigestFixture {
     let src = TempDir::new().expect("src tempdir");
     build_source_repo(src.path());
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(src.path())
         .args(["rev-parse", "HEAD"])
         .output()
@@ -1412,7 +1412,7 @@ fn golden_registry_leaf_paths(artifact: &str) -> Vec<String> {
 }
 
 fn fixture_source_commit(fx: &Fixture) -> String {
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(&fx.src_path)
         .args(["rev-parse", "HEAD"])
         .output()

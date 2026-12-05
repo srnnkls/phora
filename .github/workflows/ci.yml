@@ -10,46 +10,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint-test:
+  gate:
     runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-        with:
-          experimental: true
-          install: true
-          # unit jobs only need rust; skip the integration-only tools.
-          install_args: rust
-          cache: true
-      - uses: Swatinem/rust-cache@v2
-      # mise caches the toolchain but not its rustup components; add them every
-      # run so a cache hit can't leave clippy/rustfmt missing (idempotent).
-      - run: mise exec -- rustup component add clippy rustfmt
-      - run: ./scripts/arch-check.sh .
-      - run: mise run lint
-      - run: mise run test
-
-  integration:
-    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         # scrut suite is POSIX-only sh; no windows runner.
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          experimental: true
-          install: true
-          cache: true
-      - uses: Swatinem/rust-cache@v2
-      - run: mise run test-integration
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - run: mise run loqui:check

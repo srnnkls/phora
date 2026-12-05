@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::Command;
 use std::str::FromStr as _;
 
 use phora::source::SourceName;
@@ -38,7 +37,7 @@ fn write(path: &Path, body: &[u8]) {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

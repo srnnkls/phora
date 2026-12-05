@@ -1,7 +1,6 @@
 //! INV-9: one terminal record per run, and the phase/artifact events behind it.
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 
 use tempfile::TempDir;
@@ -98,7 +97,7 @@ impl ProgressSink for Recorder {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let output = Command::new("git")
+    let output = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

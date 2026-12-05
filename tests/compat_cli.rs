@@ -87,7 +87,7 @@ fn line_diff(old: &str, new: &str) -> String {
 }
 
 fn production_matches_baseline() -> Option<bool> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args([
             "diff",
             "--quiet",
@@ -109,7 +109,7 @@ fn production_matches_baseline() -> Option<bool> {
 }
 
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = match Command::new("git")
+    let out = match common::git_command()
         .args([
             "status",
             "--porcelain",
@@ -265,7 +265,7 @@ struct Fixture {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

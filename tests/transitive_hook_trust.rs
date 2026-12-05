@@ -29,7 +29,7 @@ fn write(path: &Path, body: &[u8]) {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -109,7 +109,7 @@ fn commit_all(dir: &Path, message: &str) {
 }
 
 fn head_commit(dir: &Path) -> String {
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(dir)
         .args(["rev-parse", "HEAD"])
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -264,8 +264,6 @@ mod tests {
 
     use crate::source::safe_component;
 
-    use std::process::Command;
-
     use tempfile::TempDir;
 
     fn sn(name: &str) -> SourceName {
@@ -382,7 +380,7 @@ mod tests {
     ) -> std::process::Output {
         crate::sync::state::locking::assert_git_sandboxed(cwd);
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let out = Command::new("git")
+        let out = crate::sync::state::locking::git_command()
             .args(args)
             .current_dir(cwd)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -489,7 +487,7 @@ mod tests {
 
         let is_ancestor_of_main = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            Command::new("git")
+            crate::sync::state::locking::git_command()
                 .args(["merge-base", "--is-ancestor", &orphan_sha, "main"])
                 .current_dir(src_path)
                 .status()
@@ -503,7 +501,7 @@ mod tests {
 
         let is_ancestor_of_develop = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            Command::new("git")
+            crate::sync::state::locking::git_command()
                 .args(["merge-base", "--is-ancestor", &orphan_sha, "develop"])
                 .current_dir(src_path)
                 .status()
@@ -2860,7 +2858,7 @@ path = "srnnkls/tropos"
 
         let out = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            Command::new("git")
+            crate::sync::state::locking::git_command()
                 .args([
                     "--git-dir",
                     mirror.to_str().expect("mirror path is utf8"),
