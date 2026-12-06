@@ -1,0 +1,6 @@
+import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+import "forge.pkl"
+
+fast: Mapping<String, Config.Step> = new { ...forge.fast }
+heavy: Mapping<String, Config.Step> = new { ...forge.heavy }
+fixers: Mapping<String, Config.Step> = new { ...forge.fixers }

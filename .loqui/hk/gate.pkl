@@ -1,0 +1,81 @@
+// Hook layout shared by every loqui package.
+//
+// A project's `hk.pkl` passes the merged step maps of its languages:
+//
+//     hooks = gate.standard(languages.fast, languages.heavy, languages.fixers)
+import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+
+typealias Steps = Mapping<String, Config.Step>
+
+// Steps every project runs: managed files as gens wrote them, one toolchain locally and in CI,
+// and sound workflows.
+local pins: Steps = new {
+  ["gens"] {
+    check = "gens sync --check"
+    fix = "gens sync"
+  }
+  ["tool-pins"] {
+    glob = List("mise.toml", "mise.*.toml", ".mise.toml", ".config/mise/**", ".tool-versions")
+    check = "mise run loqui:check-pins"
+  }
+  ["workflows"] {
+    glob = List(
+      ".github/workflows/**",
+      ".github/dependabot.yml",
+      ".github/dependabot.yaml",
+      ".github/jactionlint.yaml",
+      "**/action.yml",
+      "**/action.yaml"
+    )
+    // cargo-dist generates release.yml and rejects edits to it.
+    exclude = List(".github/workflows/release.yml")
+    check = "jactionlint {{files}}"
+    fix = "jactionlint --fix {{files}}"
+  }
+}
+
+// A push that updates the default branch `refs/remotes/<remote>/HEAD` names.
+local remote = "split(hook_args, ' ')[0]"
+local remoteHead = #"\#(remote) + '/HEAD'"#
+local pushesDefault =
+  #"exec_ok('git rev-parse -q --verify ' + \#(remoteHead)) && hook_stdin contains (' refs/heads/' + trim(exec('git rev-parse --abbrev-ref ' + \#(remoteHead)))[len(\#(remote)) + 1:] + ' ')"#
+
+function standard(fast: Steps, heavy: Steps, fixers: Steps): Mapping<String, Config.Hook> = let (quick = new Mapping<String, Config.Step> { ...pins; ...fast }) let (all = new Mapping<String, Config.Step> { ...quick; ...heavy }) new {
+  ["pre-commit"] {
+    fix = true
+    stage = true
+    fail_on_fix = true
+    // Checks read the working tree; stashing untracked files has corrupted worktrees.
+    stash = "none"
+    steps = quick
+  }
+  ["pre-push"] {
+    steps {
+      ["ci"] {
+        step_condition = pushesDefault
+        check = "mise run loqui:ci"
+      }
+    }
+  }
+  ["check"] {
+    steps = all
+  }
+  ["fix"] {
+    fix = true
+    steps = new Mapping<String, Config.Step> { ["gens"] = pins["gens"]; ...fixers }
+  }
+}
+
+// Applies `.worktreeinclude` links in fresh worktrees; merge into `hooks` where used.
+postCheckout: Mapping<String, Config.Hook> = new {
+  ["post-checkout"] {
+    env {
+      ["MISE_CONFIG_DIR"] = "{{ root }}"
+    }
+    steps {
+      ["worktreeinclude"] {
+        check = "git worktreeinclude apply --quiet"
+      }
+    }
+  }
+}

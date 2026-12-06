@@ -1,67 +1,41 @@
 name: ci
-
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+    branches:
+      - main
+  pull_request: null
 permissions:
   contents: read
-
 concurrency:
-  group: ci-${{ github.ref }}
+  group: "ci-${{ github.ref }}"
   cancel-in-progress: true
-
 jobs:
-  lint-test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-        with:
-          experimental: true
-          install: true
-          # unit jobs only need rust; skip the integration-only tools.
-          install_args: rust
-          cache: true
-      - uses: Swatinem/rust-cache@v2
-      # mise caches the toolchain but not its rustup components; add them every
-      # run so a cache hit can't leave clippy/rustfmt missing (idempotent).
-      - run: mise exec -- rustup component add clippy rustfmt
-      - run: ./scripts/arch-check.sh .
-      - run: mise run lint
-      - run: mise run test
-
-  integration:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # scrut suite is POSIX-only sh; no windows runner.
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-        with:
-          experimental: true
-          install: true
-          cache: true
-      - uses: Swatinem/rust-cache@v2
-      - run: mise run test-integration
-
   # The one check the default branch's ruleset requires; a skipped check would pass it, so it runs
   # always and fails unless every job it needs succeeded.
   loqui-gate:
-    if: always()
-    needs: [lint-test, integration]
+    if: "always()"
+    needs:
+      - gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: for result in $RESULTS; do [ "$result" = success ] || exit 1; done
+          RESULTS: "${{ join(needs.*.result, ' ') }}"
+        run: "for result in $RESULTS; do [ \"$result\" = success ] || exit 1; done"
+  gate:
+    runs-on: "${{ matrix.os }}"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: "mise exec -- rustup component add clippy rustfmt"
+      - run: "mise run loqui:check"
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    timeout-minutes: 30
