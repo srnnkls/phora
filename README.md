@@ -402,8 +402,8 @@ it stays on disk with its record and is reported on every sync as `phora: keepin
 <source>:<artifact> (<why>) at <path>: <what changed>` (`kept_local_change` in
 `--json`); `--force` deletes the listed entries, and leaves a directory standing in a
 listed file's place and whatever lies behind a symlink. In a `history` deployment a
-file you added is a conflict as well, since it may be work in progress; `--force`
-removes the tracked files and the Git metadata and leaves that file. A directory the
+file or directory you added is a conflict as well, since it may be work in progress;
+`--force` removes the tracked files and the Git metadata and leaves what you added. A directory the
 removal emptied and cannot delete is reported (`prune_left_directory`) and the run
 succeeds.
 A copy whose record `phora rebuild-registry` wrote where none stood proves nothing
@@ -423,6 +423,12 @@ orphans in place counts them (`orphans_kept_by_prune`) and points at
 A target or source renamed in config takes over what its old name deployed at the same
 place, also when the path is respelled by case or through a symlink. Unchanged files are
 redeployed under the new name; a file you edited is a conflict that lists what changed.
+A file you ejected stays ejected under the new name, and the next `--prune` moves its
+record and its entry there.
+
+A symlinked directory you keep inside a target makes two paths one place. A removal
+follows such links before it deletes: a retiring file that a live artifact reaches by
+another path is that artifact's and stays.
 
 ### Conflicts
 

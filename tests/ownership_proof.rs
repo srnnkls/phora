@@ -943,6 +943,23 @@ fn commit_upstream(project: &Project, path: &str, body: &str) {
     run_git(&project.source, &["commit", "--quiet", "-m", "upstream"]);
 }
 
+/// A second local source `s2` holding one file; returns the config up to target `t`'s table.
+fn with_second_source(project: &Project, path: &str, body: &str) -> String {
+    let other = project.outside("other");
+    let file = other.join(path);
+    fs::create_dir_all(file.parent().expect("source parent")).expect("second source");
+    fs::write(file, body).expect("second source file");
+    run_git(&other, &["init", "-b", "main", "--template="]);
+    run_git(&other, &["add", "-A"]);
+    run_git(&other, &["commit", "-m", "fixture"]);
+    format!(
+        "version = 1\n\n[sources.s]\npath = \"{}\"\nbranch = \"main\"\n\n\
+         [sources.s2]\npath = \"{}\"\nbranch = \"main\"\n\n{TARGET}",
+        project.source.display(),
+        other.display()
+    )
+}
+
 fn unbind(project: &Project, source_extra: &str) {
     project.configure(source_extra, &format!("{TARGET}sources = []\n"));
 }
@@ -1151,18 +1168,7 @@ fn a_directory_in_a_retired_file_s_place_survives_a_forced_prune() {
 #[test]
 fn a_retired_directory_gives_up_its_files_around_another_source_s_leaf() {
     let project = Project::skills();
-    let other = project.outside("other");
-    fs::create_dir_all(other.join("skills/y")).expect("second source");
-    fs::write(other.join("skills/y/g.md"), "g\n").expect("second source file");
-    run_git(&other, &["init", "-b", "main", "--template="]);
-    run_git(&other, &["add", "-A"]);
-    run_git(&other, &["commit", "-m", "fixture"]);
-    let sources = format!(
-        "version = 1\n\n[sources.s]\npath = \"{}\"\nbranch = \"main\"\n\n\
-         [sources.s2]\npath = \"{}\"\nbranch = \"main\"\n\n{TARGET}",
-        project.source.display(),
-        other.display()
-    );
+    let sources = with_second_source(&project, "skills/y/g.md", "g\n");
     let config = project.root.join("phora.toml");
     fs::write(&config, format!("{sources}sources = [\"s\"]\n")).expect("config");
     project.sync(&[]);
@@ -1333,4 +1339,100 @@ fn a_directory_the_sweep_cannot_remove_is_reported_and_the_prune_succeeds() {
     assert!(is_real_directory(&project.out("skills")));
     assert!(!project.out("skills/keep").exists());
     assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_live_file_reached_through_a_link_in_the_target_survives_a_prune() {
+    let project = Project::new(&[("real/x.md", "x\n")]);
+    let sources = with_second_source(&project, "alias/x.md", "x\n");
+    fs::create_dir_all(project.out("real")).expect("user directory");
+    symlink("real", project.out("alias")).expect("user link");
+    let config = project.root.join("phora.toml");
+    let leaves = |bound: &str| format!("{sources}\n{bound}");
+    let s = format!("[targets.t.sources.s]\n{PER_LEAF}");
+    let s2 = format!("[targets.t.sources.s2]\n{PER_LEAF}");
+    fs::write(&config, leaves(&format!("{s}\n{s2}"))).expect("config");
+    project.sync(&[]);
+    fs::write(&config, leaves(&s2)).expect("config");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(read(&project.out("real/x.md")), "x\n");
+    assert_eq!(applied(&pruned, "removed"), names(&[]));
+    assert_eq!(warnings(&pruned, "released_under_live").len(), 1);
+    assert!(warnings(&pruned, "prune_kept_directory").is_empty());
+    assert!(warnings(&project.sync(&[]), "orphaned_records").is_empty());
+}
+
+#[test]
+fn an_ejected_file_stays_released_when_its_binding_is_renamed() {
+    let project = Project::tool();
+    project.bind("", "");
+    project.sync(&[]);
+    project.eject("a.md");
+    fs::write(project.out("a.md"), "mine\n").expect("local edit");
+    project.configure(
+        "",
+        &format!("{TARGET}\n[targets.t.sources.x]\nsource = \"s\"\n"),
+    );
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&[]));
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+
+    project.sync(&["--prune"]);
+
+    assert_eq!(project.ejected(), names(&["a.md"]));
+    commit_upstream(&project, "a.md", "a2\n");
+    project.run(&["update"]);
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+    assert_eq!(conflicts(&project.sync(&[])), names(&[]));
+    project.run(&["uneject", "a.md", "--source", "x", "--target", "t"]);
+    project.sync(&["--force"]);
+    assert_eq!(read(&project.out("a.md")), "a2\n");
+}
+
+#[test]
+fn an_empty_directory_the_user_added_to_a_history_deployment_survives() {
+    let project = history_project();
+    project.bind("", "history = true\n");
+    project.sync(&[]);
+    fs::create_dir_all(project.out("s/mine/deeper")).expect("user directories");
+    commit_upstream(&project, "a.md", "a2\n");
+    project.run(&["update"]);
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["s"]));
+    assert!(is_real_directory(&project.out("s/mine/deeper")));
+
+    unbind(&project, "");
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["s"]));
+    assert!(is_real_directory(&project.out("s/mine/deeper")));
+    assert!(!project.out("s/a.md").exists());
+    assert!(!project.out("s/.git").exists());
+}
+
+#[test]
+fn a_directory_holding_a_file_another_path_manages_is_not_reported_as_unmanaged() {
+    let project = Project::new(&[("real/d/a.md", "a\n")]);
+    let sources = with_second_source(&project, "alias/d/x.md", "x\n");
+    let config = project.root.join("phora.toml");
+    let s2 = format!("[targets.t.sources.s2]\n{PER_LEAF}");
+    fs::write(&config, format!("{sources}sources = [\"s\"]\n")).expect("config");
+    project.sync(&[]);
+    symlink("real", project.out("alias")).expect("user link");
+    fs::write(&config, format!("{sources}\n[targets.t.sources.s]\n\n{s2}")).expect("config");
+    project.sync(&[]);
+    fs::write(&config, format!("{sources}\n{s2}")).expect("config");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["real"]));
+    assert_eq!(read(&project.out("real/d/x.md")), "x\n");
+    assert!(!project.out("real/d/a.md").exists());
+    assert!(warnings(&pruned, "prune_kept_directory").is_empty());
 }

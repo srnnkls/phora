@@ -524,8 +524,46 @@ where
 #[derive(Default)]
 pub(super) struct LiveArtifacts {
     keys: BTreeMap<PathBuf, Vec<ArtifactKey>>,
+    /// The target path each destination lies below.
+    roots: BTreeMap<PathBuf, PathBuf>,
     /// Whether every artifact at a destination has a record, once a removal pass asked.
     recorded: std::cell::RefCell<BTreeMap<PathBuf, bool>>,
+    /// Destinations by the place they resolve to, read when a recorded path first asks.
+    resolved: std::cell::OnceCell<BTreeMap<PathBuf, Vec<PathBuf>>>,
+}
+
+/// The entries of `paths` that are `path`, lie above it or lie below it.
+fn nesting_in<'paths, 'path, V>(
+    paths: &'paths BTreeMap<PathBuf, V>,
+    path: &'path Path,
+) -> impl Iterator<Item = (&'paths PathBuf, &'paths V)> + use<'paths, 'path, V> {
+    let above = path
+        .ancestors()
+        .skip(1)
+        .filter_map(|ancestor| paths.get_key_value(ancestor));
+    let at_or_below = paths
+        .range::<Path, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
+        .take_while(move |(below, _)| below.starts_with(path));
+    above.chain(at_or_below)
+}
+
+/// Where `path` below the deploy root `root` lies once the symlinked directories on the way
+/// are followed. Every other name stays as spelled, so two spellings of one name by case remain
+/// two places; `None` while the root does not resolve.
+fn resolved_place(root: &Path, path: &Path) -> Option<PathBuf> {
+    let relative = path.strip_prefix(root).ok()?;
+    let mut place = root.canonicalize().ok()?;
+    let mut names = relative.components().peekable();
+    while let Some(name) = names.next() {
+        place.push(name);
+        let is_link = |place: &Path| {
+            std::fs::symlink_metadata(place).is_ok_and(|entry| entry.file_type().is_symlink())
+        };
+        if names.peek().is_some() && is_link(&place) {
+            place = place.canonicalize().ok()?;
+        }
+    }
+    Some(place)
 }
 
 impl LiveArtifacts {
@@ -535,9 +573,11 @@ impl LiveArtifacts {
             let Some(target) = config.targets.get(&target_projection.target) else {
                 continue;
             };
+            let root = target.expanded_path();
             for binding in &target_projection.bindings {
                 for item in projected_artifacts(binding) {
-                    let destination = target.expanded_path().join(item.destination.as_str());
+                    let destination = root.join(item.destination.as_str());
+                    live.roots.insert(destination.clone(), root.clone());
                     live.keys.entry(destination).or_default().push(ArtifactKey {
                         target: target_projection.target.clone(),
                         source: binding.identity.clone(),
@@ -549,38 +589,73 @@ impl LiveArtifacts {
         live
     }
 
-    /// The destinations that are `path`, lie above it or lie below it, each with its keys.
-    fn nesting_with<'a>(
-        &'a self,
-        path: &'a Path,
-    ) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<ArtifactKey>)> {
-        let above = path
-            .ancestors()
-            .skip(1)
-            .filter_map(|ancestor| self.keys.get_key_value(ancestor));
-        let at_or_below = self
-            .keys
-            .range::<Path, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
-            .take_while(move |(destination, _)| destination.starts_with(path));
-        above.chain(at_or_below)
+    fn resolved(&self) -> &BTreeMap<PathBuf, Vec<PathBuf>> {
+        self.resolved.get_or_init(|| {
+            let mut resolved: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+            for (destination, root) in &self.roots {
+                if let Some(place) = resolved_place(root, destination) {
+                    resolved.entry(place).or_default().push(destination.clone());
+                }
+            }
+            resolved
+        })
     }
 
-    fn nests_with(&self, path: &Path) -> bool {
-        self.nesting_with(path).next().is_some()
+    /// The destinations that are `path`, lie above it or lie below it: as spelled, or else
+    /// through a symlinked directory below either deploy root, where `root` is `path`'s own.
+    fn nesting(&self, root: Option<&Path>, path: &Path) -> Vec<&PathBuf> {
+        let spelled: Vec<&PathBuf> = nesting_in(&self.keys, path).map(|(at, _)| at).collect();
+        if !spelled.is_empty() {
+            return spelled;
+        }
+        let Some(place) = root.and_then(|root| resolved_place(root, path)) else {
+            return spelled;
+        };
+        nesting_in(self.resolved(), &place)
+            .flat_map(|(_, destinations)| destinations)
+            .filter_map(|destination| self.keys.get_key_value(destination))
+            .map(|(destination, _)| destination)
+            .collect()
+    }
+
+    fn nests_with(&self, root: Option<&Path>, path: &Path) -> bool {
+        !self.nesting(root, path).is_empty()
+    }
+
+    /// The keys of the artifacts deployed exactly at `path`, as spelled or as resolved.
+    fn keys_at(&self, root: Option<&Path>, path: &Path) -> Vec<&ArtifactKey> {
+        if let Some(keys) = self.keys.get(path) {
+            return keys.iter().collect();
+        }
+        let Some(place) = root.and_then(|root| resolved_place(root, path)) else {
+            return Vec::new();
+        };
+        self.resolved()
+            .get(&place)
+            .into_iter()
+            .flatten()
+            .filter_map(|destination| self.keys.get(destination))
+            .flatten()
+            .collect()
     }
 
     /// Whether every live artifact nesting with `path` has a record. One that was skipped as a
     /// conflict, or is ejected, has none, and the retiring record is then the only one that
     /// names the files below it. A removal pass forgets retiring records only, so the answer
     /// for a destination holds for the whole pass.
-    fn records_all_at(&self, path: &Path, registry: &dyn StateStore) -> Result<bool> {
-        for (destination, keys) in self.nesting_with(path) {
+    fn records_all_at(
+        &self,
+        root: Option<&Path>,
+        path: &Path,
+        registry: &dyn StateStore,
+    ) -> Result<bool> {
+        for destination in self.nesting(root, path) {
             let known = self.recorded.borrow().get(destination).copied();
             let recorded = if let Some(recorded) = known {
                 recorded
             } else {
                 let mut recorded = true;
-                for key in keys {
+                for key in self.keys.get(destination).into_iter().flatten() {
                     recorded &= registry.artifact(key)?.is_some();
                 }
                 self.recorded
@@ -768,6 +843,48 @@ pub(super) fn is_ejected(record: &ArtifactRecord, registry: &dyn StateStore) -> 
         .any(|ejection| ejection.covers(&record.key.source, &record.key.artifact)))
 }
 
+/// Hands a retiring ejected record to the live artifacts deployed at its path. Their binding or
+/// target was renamed in config, and what the user released stays released under the new key.
+fn carry_ejection(
+    record: &ArtifactRecord,
+    path: &Path,
+    config: &Config,
+    live: &LiveArtifacts,
+    registry: &dyn StateStore,
+) -> Result<()> {
+    let released = registry.ejections(&record.key.target)?;
+    let Some(released) = released
+        .iter()
+        .find(|entry| entry.covers(&record.key.source, &record.key.artifact))
+    else {
+        return Ok(());
+    };
+    let base = deploy_root(config, record);
+    for key in live.keys_at(base.as_deref(), path) {
+        if *key == record.key {
+            continue;
+        }
+        if registry.artifact(key)?.is_none() {
+            let mut carried = record.clone();
+            carried.key = key.clone();
+            registry.put_artifact(&carried)?;
+        }
+        let mut entries = registry.ejections(&key.target)?;
+        if !entries
+            .iter()
+            .any(|entry| entry.covers(&key.source, &key.artifact))
+        {
+            entries.push(crate::sync::state::Ejection {
+                source: key.source.clone(),
+                artifact: key.artifact.clone(),
+                ejected_at: released.ejected_at.clone(),
+            });
+            registry.save_ejections(&key.target, &entries)?;
+        }
+    }
+    Ok(())
+}
+
 /// Drops the entries that released the forgotten record `key`, keeping those a desired artifact
 /// of its binding still matches.
 fn forget_ejections(key: &ArtifactKey, emitted: &Emitted, registry: &dyn StateStore) -> Result<()> {
@@ -800,6 +917,9 @@ where
     let registry: &dyn StateStore = ctx.registry;
     let live_paths = &pass.live_paths;
     if is_ejected(record, registry)? {
+        if let Ok(Some(path)) = &located {
+            carry_ejection(record, path, config, &pass.live, registry)?;
+        }
         registry.remove_artifact(&record.key)?;
         return Ok(Removal::Forgotten);
     }
@@ -930,6 +1050,7 @@ fn recorded_root(record: &ArtifactRecord, root: &Path) -> Result<RecordedRoot> {
 fn survey_listed_leaves(
     record: &ArtifactRecord,
     root: &Path,
+    base: Option<&Path>,
     live: &LiveArtifacts,
 ) -> Result<Vec<ListedLeaf>> {
     let mut leaves = Vec::with_capacity(record.files.len());
@@ -953,7 +1074,7 @@ fn survey_listed_leaves(
                 )));
             }
         };
-        let state = if live.nests_with(&path) {
+        let state = if live.nests_with(base, &path) {
             if entry.is_some() {
                 LeafState::UnderLive
             } else {
@@ -985,13 +1106,14 @@ fn survey_listed_leaves(
 pub(super) fn retiring_copy_change(
     record: &ArtifactRecord,
     root: &Path,
+    base: Option<&Path>,
     live: &LiveArtifacts,
 ) -> Result<Option<LocalChange>> {
     let rebuilt = record.provenance == crate::sync::state::Provenance::Rebuilt;
     let modified = |changed| Some(LocalChange::Modified { changed });
     match recorded_root(record, root)? {
         RecordedRoot::Absent => Ok(None),
-        RecordedRoot::Entry if live.nests_with(root) => Ok(None),
+        RecordedRoot::Entry if live.nests_with(base, root) => Ok(None),
         RecordedRoot::Entry => {
             let kept = match (record.kind, record.files.first()) {
                 (crate::sync::state::RecordKind::File, Some(file)) => {
@@ -1011,7 +1133,7 @@ pub(super) fn retiring_copy_change(
             })
         }
         RecordedRoot::Directory => {
-            let leaves = survey_listed_leaves(record, root, live)?;
+            let leaves = survey_listed_leaves(record, root, base, live)?;
             let changed: Vec<PathBuf> = leaves
                 .iter()
                 .filter(|leaf| matches!(leaf.state, LeafState::Differs | LeafState::Blocked))
@@ -1028,8 +1150,46 @@ pub(super) fn retiring_copy_change(
     }
 }
 
-/// Every directory of a history checkout. Git leaves an empty one per submodule that no manifest
-/// entry and no stamp names, so the sweep is offered them all and removes the empty ones.
+/// The directories a removal of `record` may have emptied: those its entries named, those it
+/// stamped, and a checkout's submodule directories. One behind a symlink that replaced a
+/// directory is the user's and is left out.
+fn sweepable_directories(
+    record: &ArtifactRecord,
+    root: &Path,
+    mut named: BTreeSet<PathBuf>,
+    backend: &dyn crate::source::SourceStore,
+) -> Result<Vec<PathBuf>> {
+    for stamp in record.directories.iter().flatten() {
+        named.insert(root.join(&stamp.path).components().collect());
+    }
+    if record.history && named.contains(root) {
+        match super::observe::checkout_gitlinks(record, backend)? {
+            Some(gitlinks) => {
+                for gitlink in gitlinks {
+                    let directory = root.join(gitlink);
+                    named.extend(
+                        directory
+                            .ancestors()
+                            .take_while(|dir| dir.starts_with(root))
+                            .map(Path::to_path_buf),
+                    );
+                }
+            }
+            None => named.extend(checkout_directories(root)?),
+        }
+    }
+    let mut reachable = Vec::with_capacity(named.len());
+    for dir in named {
+        if dir == root || !has_symlink_ancestor(root, &dir)? {
+            reachable.push(dir);
+        }
+    }
+    Ok(reachable)
+}
+
+/// Every directory of a history checkout whose mirror is gone. Git leaves an empty one per
+/// submodule that no manifest entry and no stamp names, and only the mirror knows which; without
+/// it the sweep is offered them all and removes the empty ones.
 fn checkout_directories(root: &Path) -> Result<Vec<PathBuf>> {
     let mut directories = Vec::new();
     for entry in walkdir::WalkDir::new(root).min_depth(1) {
@@ -1059,20 +1219,22 @@ where
 {
     let config = ctx.config;
     let registry: &dyn StateStore = ctx.registry;
+    let base = deploy_root(config, record);
+    let base = base.as_deref();
     let mut named: BTreeSet<PathBuf> = BTreeSet::new();
     let leaves = match recorded_root(record, root)? {
         RecordedRoot::Absent => Vec::new(),
         RecordedRoot::Directory => {
             named.insert(root.to_path_buf());
-            survey_listed_leaves(record, root, &pass.live)?
+            survey_listed_leaves(record, root, base, &pass.live)?
         }
         RecordedRoot::Entry => vec![ListedLeaf {
             path: root.to_path_buf(),
             relative: root.to_path_buf(),
-            state: if pass.live.nests_with(root) {
+            state: if pass.live.nests_with(base, root) {
                 LeafState::UnderLive
             } else {
-                match retiring_copy_change(record, root, &pass.live)? {
+                match retiring_copy_change(record, root, base, &pass.live)? {
                     Some(LocalChange::Modified { .. }) => LeafState::Differs,
                     _ => LeafState::Matches,
                 }
@@ -1095,12 +1257,21 @@ where
     let mut deleted = false;
     let mut under_live = false;
     let mut answered = true;
+    // Directories a live artifact's entry lies in: not emptied, whatever path reaches them.
+    let mut held: BTreeSet<PathBuf> = BTreeSet::new();
     for leaf in &leaves {
         match leaf.state {
             LeafState::Absent | LeafState::Blocked => {}
             LeafState::UnderLive => {
                 under_live = true;
-                answered &= pass.live.records_all_at(&leaf.path, registry)?;
+                answered &= pass.live.records_all_at(base, &leaf.path, registry)?;
+                held.extend(
+                    leaf.path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| dir.starts_with(root))
+                        .map(Path::to_path_buf),
+                );
                 continue;
             }
             LeafState::Matches | LeafState::Differs => {
@@ -1124,18 +1295,8 @@ where
                 .map(Path::to_path_buf),
         );
     }
-    for stamp in record.directories.iter().flatten() {
-        named.insert(root.join(&stamp.path).components().collect());
-    }
-    if record.history && named.contains(root) {
-        named.extend(checkout_directories(root)?);
-    }
-    let mut reachable = Vec::with_capacity(named.len());
-    for dir in named {
-        if dir == root || !has_symlink_ancestor(root, &dir)? {
-            reachable.push(dir);
-        }
-    }
+    let mut reachable = sweepable_directories(record, root, named, ctx.backend)?;
+    reachable.retain(|dir| !held.contains(dir));
     pass.emptied.keep_or_sweep(config, record, reachable);
     if !answered {
         return Ok(Removal::Kept);
@@ -1301,7 +1462,7 @@ pub(super) fn recorded_destination(config: &Config, record: &ArtifactRecord) -> 
     }
 }
 
-fn deploy_root(config: &Config, record: &ArtifactRecord) -> Option<PathBuf> {
+pub(super) fn deploy_root(config: &Config, record: &ArtifactRecord) -> Option<PathBuf> {
     match record.deploy_root.as_deref() {
         Some(root) => Some(PathBuf::from(root)),
         None => config
@@ -1334,8 +1495,9 @@ impl EmptiedDirectories {
         }
     }
 
-    /// Adds the directories a removal emptied below the deploy root, and whatever directory it
-    /// left in an entry's place: the sweep removes the empty ones and reports the rest.
+    /// Adds the directories a removal may have emptied below the deploy root, and whatever
+    /// directory it left in an entry's place: the sweep removes the empty ones and reports the
+    /// rest.
     fn keep_or_sweep(
         &mut self,
         config: &Config,
@@ -1350,7 +1512,6 @@ impl EmptiedDirectories {
                 .into_iter()
                 .filter(|dir| *dir != root && dir.starts_with(&root)),
         );
-        self.record(config, record);
     }
 
     pub(super) fn sweep(
@@ -1370,6 +1531,7 @@ impl EmptiedDirectories {
         let mut candidates: Vec<PathBuf> = self.candidates.into_iter().collect();
         candidates.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
         let mut kept: Vec<PathBuf> = Vec::new();
+        let mut reached: Option<Vec<PathBuf>> = None;
         for dir in candidates {
             if tracked.iter().any(|path| path.starts_with(&dir)) {
                 kept.push(dir);
@@ -1401,7 +1563,10 @@ impl EmptiedDirectories {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
                     let managed = tracked.iter().any(|path| dir.starts_with(path));
-                    if !managed && !kept.iter().any(|path| path.starts_with(&dir)) {
+                    if !managed
+                        && !kept.iter().any(|path| path.starts_with(&dir))
+                        && !holds_reached_record(&dir, &tracked, &mut reached)
+                    {
                         events.push_warning(SyncWarning::PruneKeptDirectory { path: dir.clone() });
                     }
                     kept.push(dir);
@@ -1414,6 +1579,29 @@ impl EmptiedDirectories {
         }
         Ok(())
     }
+}
+
+/// Whether a recorded destination lies in `dir` once symlinks on the way to it are followed:
+/// the directory then holds a managed file that another path names. `reached` keeps the
+/// resolved destinations across calls.
+fn holds_reached_record(
+    dir: &Path,
+    tracked: &[PathBuf],
+    reached: &mut Option<Vec<PathBuf>>,
+) -> bool {
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    let reached = reached.get_or_insert_with(|| {
+        tracked
+            .iter()
+            .filter_map(|path| {
+                let parent = path.parent()?.canonicalize().ok()?;
+                Some(parent.join(path.file_name()?))
+            })
+            .collect()
+    });
+    reached.iter().any(|path| path.starts_with(&dir))
 }
 
 fn has_symlink_ancestor(artifact_root: &Path, path: &Path) -> Result<bool> {

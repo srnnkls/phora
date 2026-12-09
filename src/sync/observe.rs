@@ -144,6 +144,7 @@ where
             None,
         )?;
         let observation = super::inspect::with_content_proof(observation, &path)?;
+        let observation = flag_bare_checkout_directories(observation, &path, ctx.backend)?;
         retirements.push(ObservedEntry {
             target: record.key.target.clone(),
             source: record.key.source.clone(),
@@ -190,7 +191,8 @@ where
         return Ok(ManagedCondition::Clean);
     };
     if !record.linked && !record.history {
-        let change = super::prune::retiring_copy_change(record, &path, live)?;
+        let base = super::prune::deploy_root(ctx.config, record);
+        let change = super::prune::retiring_copy_change(record, &path, base.as_deref(), live)?;
         return Ok(change.map_or(ManagedCondition::Clean, ManagedCondition::from));
     }
     if !record.history && super::prune::overlaps_any_live_path(&path, live_paths) {
@@ -265,7 +267,8 @@ impl RecordedPlaces {
 }
 
 /// The prior state a desired artifact takes from a record of another binding: `at_destination`
-/// holds the records whose recorded destination is physically the artifact's own.
+/// holds the records whose recorded destination is physically the artifact's own. A record the
+/// user ejected keeps the destination released under the artifact's own key.
 fn adopt_undesired_record(
     (target_name, identity): (&str, &str),
     entry: &ArtifactEntry<'_>,
@@ -281,16 +284,25 @@ fn adopt_undesired_record(
             dropped: None,
         })
     };
+    let retiring: Vec<&ArtifactRecord> = at_destination
+        .iter()
+        .copied()
+        .filter(|record| {
+            (record.key.target.as_str(), record.key.source.as_str()) != (target_name, identity)
+                && !desired.contains(&(
+                    record.key.target.clone(),
+                    record.key.source.clone(),
+                    record.key.artifact.clone(),
+                ))
+        })
+        .collect();
+    for record in &retiring {
+        if super::prune::is_ejected(record, store)? {
+            return Ok(Some(ObservedArtifact::Ejected));
+        }
+    }
     let mut edited = None;
-    for orphan in at_destination.iter().copied().filter(|record| {
-        !record.history
-            && (record.key.target.as_str(), record.key.source.as_str()) != (target_name, identity)
-            && !desired.contains(&(
-                record.key.target.clone(),
-                record.key.source.clone(),
-                record.key.artifact.clone(),
-            ))
-    }) {
+    for orphan in retiring.into_iter().filter(|record| !record.history) {
         match orphan_condition_at_destination(orphan, entry, store)? {
             Some(ManagedCondition::Outdated) => {
                 return Ok(Some(managed(orphan, ManagedCondition::Outdated)));
@@ -382,7 +394,80 @@ fn observe_entry(
     };
     let observation = absorb_mode_transition(observation, entry.mode_transition);
     let observation = prove_before_overwrite(observation, entry, &key)?;
+    let observation = match &observation {
+        ObservedArtifact::Managed(managed) if managed.record.key == key => {
+            flag_bare_checkout_directories(observation, entry.artifact_dst, backend)?
+        }
+        _ => observation,
+    };
     observe_overlay(backend, entry, observation)
+}
+
+/// The directories a checkout of `record` holds a submodule at; `None` when `record` is no
+/// history deployment or its mirror cannot say.
+pub(super) fn checkout_gitlinks(
+    record: &ArtifactRecord,
+    backend: &dyn SourceStore,
+) -> Result<Option<Vec<PathBuf>>> {
+    let Some((address, _)) = history_address(record)? else {
+        return Ok(None);
+    };
+    let source = crate::source::SourceName::trusted(record.source.clone());
+    let Ok(guard) = backend.lock_worktree_mirror_at(&source, &address) else {
+        return Ok(None);
+    };
+    let Ok(commit) = record.commit.parse() else {
+        return Ok(None);
+    };
+    Ok(guard.gitlink_directories(&commit).ok())
+}
+
+/// A directory a user added to a history checkout at `root` holds no listed file, and neither
+/// does the empty directory Git leaves for a submodule. The mirror tells the two apart: what is
+/// not a submodule's is a local change, which the swap of an update would delete.
+fn flag_bare_checkout_directories(
+    observation: ObservedArtifact<ArtifactRecord>,
+    root: &Path,
+    backend: &dyn SourceStore,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let ObservedArtifact::Managed(mut managed) = observation else {
+        return Ok(observation);
+    };
+    let unchanged = matches!(
+        managed.condition,
+        ManagedCondition::Clean
+            | ManagedCondition::MetadataChangedButContentClean { .. }
+            | ManagedCondition::Outdated
+    );
+    if unchanged && managed.record.history && !managed.record.linked {
+        let listed = managed
+            .record
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        let is_directory = |path: &PathBuf| {
+            std::fs::symlink_metadata(root.join(path)).is_ok_and(|entry| entry.is_dir())
+        };
+        let mut bare: Vec<PathBuf> = super::directories::unlisted_entries(
+            root,
+            &listed,
+            Some(&BTreeSet::new()),
+            Some(Path::new(".git")),
+        )?
+        .into_iter()
+        .filter(is_directory)
+        .collect();
+        if !bare.is_empty()
+            && let Some(gitlinks) = checkout_gitlinks(&managed.record, backend)?
+        {
+            bare.retain(|dir| !gitlinks.iter().any(|gitlink| gitlink.starts_with(dir)));
+            if !bare.is_empty() {
+                managed.condition = ManagedCondition::Modified { changed: bare };
+            }
+        }
+    }
+    Ok(ObservedArtifact::Managed(managed))
 }
 
 /// An outdated copy under its own record is overwritten without a question, so its files are
