@@ -203,6 +203,39 @@ fn a_prune_reports_no_orphans_once_it_removed_them_all() {
 }
 
 #[test]
+fn a_prune_releases_leaves_a_take_moved_under_another_targets_collapsed_link() {
+    let project = Project::new();
+    let link = "deploy = \"link\"\n";
+    project.configure(link, &format!("{BASE}take = [\"a.md\", \"docs/\"]\n"));
+    project.sync_ok(&[]);
+    project.configure(
+        link,
+        &format!(
+            "{BASE}take = [\"a.md\"]\n\n[targets.d]\npath = \"out\"\n\n\
+             [targets.d.sources.s]\ncollapse = true\ntake = [\"docs/\"]\n"
+        ),
+    );
+    project.sync_ok(&["--force"]);
+    assert!(
+        fs::symlink_metadata(project.root.join("out/docs"))
+            .expect("collapsed docs")
+            .file_type()
+            .is_symlink(),
+        "the fixture must collapse docs/ into a symlink"
+    );
+
+    let records = project.sync_ok(&["--prune"]);
+
+    let refused: Vec<&Value> = records
+        .iter()
+        .filter(|record| record["type"] == "warning" && record["kind"] == "prune_refused")
+        .collect();
+    assert!(refused.is_empty(), "prune refused {refused:?}");
+    assert!(project.source.join("docs/c.md").exists());
+    assert_eq!(orphan_warning_count(&project.sync_ok(&["--prune"])), 0);
+}
+
+#[test]
 fn a_scoped_prune_keeps_reporting_orphans_outside_its_scope() {
     let project = Project::new();
     let other = project.root.join("other");

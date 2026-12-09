@@ -473,7 +473,7 @@ where
             return Ok(());
         }
     }
-    match remove_reconciled_record(
+    let removal = remove_reconciled_record(
         record,
         located,
         ctx.config,
@@ -481,7 +481,8 @@ where
         ctx.registry,
         live_paths,
         events,
-    )? {
+    )?;
+    match removal {
         Removal::Kept | Removal::Forgotten => {}
         Removal::Released(path) if row.reason != RemovalReason::Pruned => {
             events.push_warning(SyncWarning::ReleasedUnderLive {
@@ -492,7 +493,9 @@ where
             });
         }
         Removal::Deleted | Removal::Released(_) => {
-            emptied.record(ctx.config, record);
+            if matches!(removal, Removal::Deleted) {
+                emptied.record(ctx.config, record);
+            }
             events.push_applied(AppliedChange::Removed {
                 target: target.to_owned(),
                 source: source.to_owned(),
@@ -690,8 +693,14 @@ fn remove_reconciled_record(
             return Ok(Removal::Deleted);
         }
         Err(error) => {
+            let path = recorded_destination(config, record).unwrap_or_default();
+            if overlaps_any_live_path(&path, live_paths)
+                && release_under_live_destination(record, &path, live_paths, config, registry)?
+            {
+                return Ok(Removal::Released(path));
+            }
             events.push_warning(SyncWarning::PruneRefused {
-                path: recorded_destination(config, record).unwrap_or_default(),
+                path,
                 reason: error.to_string(),
             });
             return Ok(Removal::Kept);
