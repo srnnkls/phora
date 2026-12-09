@@ -10,7 +10,8 @@ use crate::source::{
 };
 use crate::sync::inspect::inspect;
 use crate::sync::model::{
-    ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry, ObservedProjectState,
+    LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry,
+    ObservedProjectState,
 };
 use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
 
@@ -95,6 +96,9 @@ where
         if observations.contains_key(&triplet) {
             continue;
         }
+        if retires_history(ctx, &record) && !super::prune::is_ejected(&record, registry)? {
+            continue;
+        }
         let condition = observe_orphan_condition(ctx, &record, &live_paths)?;
         observations.insert(
             triplet,
@@ -124,24 +128,17 @@ where
 {
     let mut retirements = Vec::new();
     for record in ctx.records()? {
-        if !record.history {
-            continue;
-        }
         let Some(target) = ctx.config.targets.get(&record.key.target) else {
             continue;
         };
-        let Some(binding) = target
-            .resolve_sources(ctx.parsed)
-            .into_iter()
-            .find(|binding| binding.identity == record.key.source && !binding.history)
-        else {
+        if !retires_history(ctx, &record) {
             continue;
-        };
+        }
         let path = super::prune::removal_destination(target, &record);
         let ejected = ctx.registry.ejections(&record.key.target)?;
         let observation = inspect(
             &path,
-            binding.identity,
+            &record.key.source,
             &record.commit,
             &ejected,
             ctx.registry,
@@ -158,8 +155,25 @@ where
     Ok(retirements)
 }
 
+/// Whether `record` is a history deployment whose binding still stands without history; its
+/// retirement, not a removal, decides what happens to it.
+fn retires_history<R>(ctx: &DeployAll<'_, R>, record: &ArtifactRecord) -> bool {
+    record.history
+        && ctx
+            .config
+            .targets
+            .get(&record.key.target)
+            .is_some_and(|target| {
+                target
+                    .resolve_sources(ctx.parsed)
+                    .into_iter()
+                    .any(|binding| binding.identity == record.key.source && !binding.history)
+            })
+}
+
 /// An orphan under a live destination is only released, never deleted, so its content is not
-/// compared; any other orphan reports how its deployed artifact changed since phora recorded it.
+/// compared; a history deployment, which loses its Git metadata even there, and any other orphan
+/// report how the deployed artifact changed since phora recorded it.
 fn observe_orphan_condition<R>(
     ctx: &DeployAll<'_, R>,
     record: &ArtifactRecord,
@@ -174,7 +188,7 @@ where
     let Ok(Some(path)) = super::prune::locate_removal(ctx.config, record, ctx.protected) else {
         return Ok(ManagedCondition::Clean);
     };
-    if super::prune::overlaps_any_live_path(&path, live_paths) {
+    if !record.history && super::prune::overlaps_any_live_path(&path, live_paths) {
         return Ok(ManagedCondition::Clean);
     }
     Ok(
@@ -293,8 +307,102 @@ fn observe_entry(
         &key,
         vars_digest.as_deref(),
     )?;
+    let observation = match entry.link_above {
+        Some(link) if !matches!(observation, ObservedArtifact::Ejected) => {
+            observe_below_recorded_link(link, entry)
+        }
+        _ => observe_recorded_link(observation, entry, store, &key)?,
+    };
     let observation = absorb_mode_transition(observation, entry.mode_transition);
     observe_overlay(backend, entry, observation)
+}
+
+/// A destination below a directory link phora deployed holds the link's source, so it is
+/// redeployed in place of the link; below a link changed since, it is not phora's to replace.
+fn observe_below_recorded_link(
+    link: &target::RecordedLinkAbove,
+    entry: &ArtifactEntry<'_>,
+) -> ObservedArtifact<ArtifactRecord> {
+    if !link.is_unchanged() {
+        return ObservedArtifact::Foreign(entry.artifact_dst.to_path_buf());
+    }
+    ObservedArtifact::Managed(ManagedArtifact {
+        record: link.record.clone(),
+        condition: ManagedCondition::Outdated,
+        overlay_stale: false,
+        dropped: None,
+    })
+}
+
+/// Compares a linked record with the entry at its path, never with what that entry reaches:
+/// absent, replaced, re-pointed, recorded for another source path, or as deployed. A record
+/// without a target holds the link a link deploy would write, in any spelling of that place.
+fn observe_recorded_link(
+    observation: ObservedArtifact<ArtifactRecord>,
+    entry: &ArtifactEntry<'_>,
+    store: &dyn StateStore,
+    key: &ArtifactKey,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let record = match observation {
+        ObservedArtifact::Managed(ManagedArtifact {
+            record,
+            condition: ManagedCondition::Linked,
+            ..
+        }) => record,
+        ObservedArtifact::Missing => match store.artifact(key)? {
+            Some(record) if record.linked => record,
+            _ => return Ok(ObservedArtifact::Missing),
+        },
+        other => return Ok(other),
+    };
+    let metadata = match std::fs::symlink_metadata(entry.artifact_dst) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ObservedArtifact::Missing);
+        }
+        Err(error) => {
+            return Err(Error::Sync(format!(
+                "stat {}: {error}",
+                entry.artifact_dst.display()
+            )));
+        }
+    };
+    let desired =
+        (entry.source.deploy_mode() == DeployMode::Link).then(|| target::link_target(entry));
+    let recorded = record.link_target.as_deref().map(Path::new);
+    let deployed = recorded.or(desired.as_deref());
+    let condition = match super::inspect::link_change(entry.artifact_dst, &metadata, deployed) {
+        Some(LocalChange::Repointed)
+            if recorded.is_none() && reaches(entry.artifact_dst, desired.as_deref()) =>
+        {
+            ManagedCondition::Linked
+        }
+        Some(change) => ManagedCondition::from(change),
+        None if desired
+            .as_deref()
+            .is_some_and(|desired| deployed != Some(desired)) =>
+        {
+            ManagedCondition::Outdated
+        }
+        None => ManagedCondition::Linked,
+    };
+    Ok(ObservedArtifact::Managed(ManagedArtifact {
+        record,
+        condition,
+        overlay_stale: false,
+        dropped: None,
+    }))
+}
+
+/// Whether the link at `path` resolves to the place `target` names, however either is spelled.
+fn reaches(path: &Path, target: Option<&Path>) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    match (path.canonicalize(), target.canonicalize()) {
+        (Ok(reached), Ok(expected)) => reached == expected,
+        _ => false,
+    }
 }
 
 fn observe_overlay(

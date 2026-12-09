@@ -3666,7 +3666,7 @@ fn seed_orphan(
         mirror_key: None,
         cache_git_root: None,
         vars_digest: None,
-        deploy_root: None,
+        deploy_root: Some(td.target_path().to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
     };
@@ -3939,7 +3939,7 @@ fn sync_skips_prune_when_a_deploy_failed() {
 /// Seed a bare orphan registry record (no files on disk) for `(dest, source, artifact)`.
 /// A flat layout maps the record to `<target>/<artifact>` by artifact name alone, so an
 /// `artifact` that a live binding also publishes lands on that live destination.
-fn seed_orphan_record(reg: &FileStateStore, source: &str, artifact: &str) {
+fn seed_orphan_record(reg: &FileStateStore, deploy_root: &Path, source: &str, artifact: &str) {
     let record = ArtifactRecord {
         version: 1,
         key: artifact_key("dest", source, artifact),
@@ -3965,7 +3965,7 @@ fn seed_orphan_record(reg: &FileStateStore, source: &str, artifact: &str) {
         mirror_key: None,
         cache_git_root: None,
         vars_digest: None,
-        deploy_root: None,
+        deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
     };
@@ -3980,7 +3980,7 @@ fn prune_keeps_record_when_orphan_path_overlaps_a_live_dest() {
     let cfg =
         config_one_source_one_target("editor-src", &fx.url, "dest", &td.target_path(), "flat");
 
-    seed_orphan_record(&fx.registry, "gone-src", "editor");
+    seed_orphan_record(&fx.registry, &td.target_path(), "gone-src", "editor");
 
     let in_ = SyncInput {
         base_config: &cfg,
@@ -4023,7 +4023,7 @@ fn prune_drops_record_when_orphan_path_is_already_absent() {
     let cfg =
         config_one_source_one_target("editor-src", &fx.url, "dest", &td.target_path(), "flat");
 
-    seed_orphan_record(&fx.registry, "gone-src", "obsolete");
+    seed_orphan_record(&fx.registry, &td.target_path(), "gone-src", "obsolete");
 
     let in_ = SyncInput {
         base_config: &cfg,
@@ -9195,19 +9195,16 @@ fn transition_link_to_copy_materializes_real_copy() {
     );
 }
 
-/// DLD-005-M1: a linked record whose dst was externally replaced by a real dir
-/// must REDEPLOY the symlink, not no-op. `check_artifact_state` returns Linked on
-/// `record.linked` alone (ignoring dst type), so the orchestration must notice the
-/// effective-mode/dst-type disagreement and overwrite.
+/// A linked record whose dst was externally replaced by a real directory is a conflict: the
+/// directory stays until `--force`, which re-links.
 #[cfg(unix)]
 #[test]
-fn linked_record_over_real_dir_redeploys_symlink() {
+fn linked_record_over_real_dir_keeps_the_directory_until_forced() {
     let fx = build_sync_fixture();
     let td = TargetDir::new();
     let dst = link_dst(&td.target_path(), "dev-src", "editor");
     let key = artifact_key("dest", "dev-src", "editor");
 
-    // Deploy the link once: dst is a symlink, record linked=true.
     let (base, local) = base_link_overlay_pair("dev-src", fx.src.path(), &td.target_path());
     let in_ = input(&base, Some(&local), None, None, false);
     let out = sync(&in_, &fx.backend, &fx.registry).expect("link leg syncs");
@@ -9220,32 +9217,25 @@ fn linked_record_over_real_dir_redeploys_symlink() {
         "premise: the artifact is first deployed as a symlink"
     );
 
-    // Simulate external mutation: replace the symlink with a real directory.
     std::fs::remove_file(&dst).expect("remove the deployed symlink");
     std::fs::create_dir_all(&dst).expect("plant a real directory in its place");
     std::fs::write(dst.join("squatter.txt"), b"external\n").expect("write into the real dir");
-    assert!(
-        std::fs::symlink_metadata(&dst)
-            .expect("replaced dst present")
-            .file_type()
-            .is_dir(),
-        "premise: the dst is now a REAL directory (record still says linked=true)"
-    );
 
-    // Resync (still deploy=link): the linked-record-over-real-dir must re-link.
     let out = sync(&in_, &fx.backend, &fx.registry).expect("resync runs");
-    assert!(!out.had_failures, "the re-link must not fail");
-
-    let meta = std::fs::symlink_metadata(&dst).expect("dst present after resync");
-    assert!(
-        meta.file_type().is_symlink(),
-        "a linked record whose dst is NOT a symlink must REDEPLOY the symlink, not no-op and \
-             quarantine the externally-planted directory"
+    assert!(!out.had_failures, "a skipped conflict is not a failure");
+    assert_eq!(
+        std::fs::read(dst.join("squatter.txt")).expect("planted file still present"),
+        b"external\n",
+        "without --force the directory that replaced the link must stay"
     );
+
+    let forced = input(&base, Some(&local), None, None, true);
+    let out = sync(&forced, &fx.backend, &fx.registry).expect("forced resync runs");
+    assert!(!out.had_failures, "the forced re-link must not fail");
     assert_eq!(
         std::fs::read_link(&dst).expect("re-linked symlink readable"),
         canonical_fixture_target(&fx.src.path().join("editor")),
-        "the re-linked dst must point at the canonical absolute working-tree target"
+        "--force must re-link the dst at the canonical absolute working-tree target"
     );
     let rec = fx
         .registry
@@ -14051,16 +14041,23 @@ fn source_inventory_returns_full_unfiltered_leaf_set() {
 
 /// Seed a managed registry record for `(dest, source, artifact)` as if a prior sync
 /// deployed it, so a later sync can be made to find it recorded.
-fn seed_recorded_artifact(reg: &FileStateStore, source: &str, artifact: &str) {
+fn seed_recorded_artifact(reg: &FileStateStore, deploy_root: &Path, source: &str, artifact: &str) {
     seed_recorded_artifact_at(
         reg,
+        deploy_root,
         source,
         artifact,
         "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
     );
 }
 
-fn seed_recorded_artifact_at(reg: &FileStateStore, source: &str, artifact: &str, commit: &str) {
+fn seed_recorded_artifact_at(
+    reg: &FileStateStore,
+    deploy_root: &Path,
+    source: &str,
+    artifact: &str,
+    commit: &str,
+) {
     let record = ArtifactRecord {
         version: 1,
         key: artifact_key("dest", source, artifact),
@@ -14080,7 +14077,7 @@ fn seed_recorded_artifact_at(reg: &FileStateStore, source: &str, artifact: &str,
         mirror_key: None,
         cache_git_root: None,
         vars_digest: None,
-        deploy_root: None,
+        deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
     };
@@ -14114,7 +14111,7 @@ fn sealed_offer_ejecting_a_source_dropped_artifact_unblocks_sync() {
     );
     let cfg = Config::parse(&toml).expect("default-offer config parses");
 
-    seed_recorded_artifact(&registry, "editor-src", "editor");
+    seed_recorded_artifact(&registry, &td.target_path(), "editor-src", "editor");
     crate::sync::eject(&cfg, &registry, "editor", "editor-src", "dest", &backend)
         .expect("ejecting a managed record must succeed");
 
@@ -14163,7 +14160,7 @@ fn sealed_offer_take_subsetting_a_leaf_is_allowed_not_a_violation() {
     );
     let cfg = Config::parse(&toml).expect("take-subsetting config parses");
 
-    seed_recorded_artifact(&fx.registry, "editor-src", "editor");
+    seed_recorded_artifact(&fx.registry, &td.target_path(), "editor-src", "editor");
 
     let in_ = input(&cfg, None, None, None, false);
     sync(&in_, &fx.backend, &fx.registry).expect(
@@ -14187,7 +14184,7 @@ fn sealed_offer_recorded_rename_dest_resolves_to_its_offered_source_leaf() {
     );
     let cfg = Config::parse(&toml).expect("rename-take config parses");
 
-    seed_recorded_artifact(&fx.registry, "editor-src", "renamed.md");
+    seed_recorded_artifact(&fx.registry, &td.target_path(), "editor-src", "renamed.md");
 
     let in_ = input(&cfg, None, None, None, false);
     sync(&in_, &fx.backend, &fx.registry).expect(
@@ -14211,7 +14208,7 @@ fn sealed_offer_intentional_narrowing_does_not_block_prune_of_the_dropped_artifa
 
     let stale_dst = td.target_path().join("editor");
     std::fs::create_dir_all(&stale_dst).expect("mkdir stale editor");
-    seed_recorded_artifact(&fx.registry, "editor-src", "editor");
+    seed_recorded_artifact(&fx.registry, &td.target_path(), "editor-src", "editor");
 
     let in_ = SyncInput {
         prune: true,
@@ -14926,7 +14923,7 @@ fn build_moved_recovery_source(p: &Path) -> (String, String, String) {
     (p.to_string_lossy().into_owned(), c0, c1)
 }
 
-fn crashed_recovery_record(key: ArtifactKey, commit: &str) -> ArtifactRecord {
+fn crashed_recovery_record(key: ArtifactKey, deploy_root: &Path, commit: &str) -> ArtifactRecord {
     ArtifactRecord {
         version: 1,
         key,
@@ -14952,7 +14949,7 @@ fn crashed_recovery_record(key: ArtifactKey, commit: &str) -> ArtifactRecord {
         mirror_key: None,
         cache_git_root: None,
         vars_digest: None,
-        deploy_root: None,
+        deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
     }
@@ -14983,7 +14980,7 @@ fn sealed_offer_validates_crash_recovered_record_finalized_by_the_sweep() {
     std::fs::write(crashed_dst.join("init.lua"), b"-- init\n").expect("write crashed file");
 
     let crashed_key = artifact_key("dest", "editor-src", "editor");
-    let record = crashed_recovery_record(crashed_key.clone(), &c0);
+    let record = crashed_recovery_record(crashed_key.clone(), &td.target_path(), &c0);
 
     let staging_base = td.parent_path.join(".phora-stage");
     let staging = staging_base.join("editor-deadbeef");

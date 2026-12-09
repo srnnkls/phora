@@ -540,16 +540,8 @@ pub(super) fn detect_local_change(
         return Ok(None);
     };
     if record.linked {
-        if !metadata.file_type().is_symlink() {
-            return Ok(Some(LocalChange::Replaced));
-        }
-        let repointed = record.link_target.as_deref().is_some_and(|expected| {
-            std::fs::read_link(path).ok().as_deref() != Some(Path::new(expected))
-        });
-        return Ok(repointed.then_some(LocalChange::Repointed));
-    }
-    if record.history {
-        return Ok(None);
+        let recorded = record.link_target.as_deref().map(Path::new);
+        return Ok(super::inspect::link_change(path, &metadata, recorded));
     }
     let ejected = registry.ejections(&record.key.target)?;
     let observation = super::inspect::inspect(
@@ -627,19 +619,19 @@ fn settle_removal_conflict(
     }
 }
 
-/// Where removing `record` deletes: its confined recorded destination. `Ok(None)` for an orphan
-/// of a removed target whose path cannot be reconstructed; `Err` when the path escapes its anchor.
+/// Where removing `record` deletes: its confined recorded destination. `Ok(None)` for a record
+/// whose path cannot be reconstructed; `Err` when the path escapes its anchor.
 pub(super) fn locate_removal(
     config: &Config,
     record: &ArtifactRecord,
     protected: &ProtectedPathSet,
 ) -> Result<Option<PathBuf>> {
-    if let Some(target) = config.targets.get(&record.key.target) {
-        return removal_path(target, record, protected).map(Some);
-    }
     let Some(path) = orphan_artifact_path(record) else {
         return Ok(None);
     };
+    if let Some(target) = config.targets.get(&record.key.target) {
+        return removal_path(target, record, protected).map(Some);
+    }
     if super::target::is_composed_target(&record.key.target) {
         return confine_orphan(config, record, &path, protected).map(Some);
     }

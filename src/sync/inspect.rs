@@ -1,11 +1,13 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::sync::model::{ManagedArtifact, ManagedCondition, ObservedArtifact, ScannedFile};
+use crate::sync::model::{
+    LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ScannedFile,
+};
 use crate::sync::scan::{link_target_bytes, mtime_secs, scan_dir_soft};
 use crate::sync::state::{
-    ArtifactKey, ArtifactRecord, Ejection, ManifestEntryKind, ManifestFile, StateStore,
+    ArtifactKey, ArtifactRecord, Ejection, ManifestEntryKind, ManifestFile, RecordKind, StateStore,
 };
 
 #[derive(Debug)]
@@ -129,7 +131,7 @@ fn classify_artifact_state(
         );
     }
 
-    let record = match artifact_record(store, key, expected_source)? {
+    let record = match artifact_record(target_path, store, key, expected_source)? {
         RecordLookup::Managed(record) => record,
         RecordLookup::Classified(classification) => return Ok(classification),
     };
@@ -211,7 +213,7 @@ fn check_file_artifact_state(
     key: &ArtifactKey,
     expected_vars_digest: Option<&str>,
 ) -> Result<ArtifactClassification> {
-    let record = match artifact_record(store, key, expected_source)? {
+    let record = match artifact_record(file_path, store, key, expected_source)? {
         RecordLookup::Managed(record) => record,
         RecordLookup::Classified(classification) => return Ok(classification),
     };
@@ -250,20 +252,17 @@ fn check_file_artifact_state(
 }
 
 fn artifact_record(
+    target_path: &Path,
     store: &dyn StateStore,
     key: &ArtifactKey,
     expected_source: &str,
 ) -> Result<RecordLookup> {
     let Some(record) = store.artifact(key)? else {
-        if let Some(record) = managed_under_sibling_shape(store, key, expected_source)? {
-            return Ok(RecordLookup::Classified(ArtifactClassification::managed(
-                ArtifactState::Outdated,
-                record,
-            )));
-        }
-        return Ok(RecordLookup::Classified(ArtifactClassification::unmanaged(
-            ArtifactState::Foreign,
-        )));
+        let siblings = managed_under_sibling_shape(store, key, expected_source)?;
+        return Ok(RecordLookup::Classified(classify_sibling_shape(
+            target_path,
+            siblings,
+        )?));
     };
     if record.linked {
         return Ok(RecordLookup::Classified(ArtifactClassification::managed(
@@ -279,12 +278,12 @@ fn artifact_record(
     Ok(RecordLookup::Managed(record))
 }
 
-/// Finds `expected_source` under the collapsed-dir/per-leaf counterpart of `key`.
+/// Finds the records of `expected_source` under the collapsed-dir/per-leaf counterpart of `key`.
 fn managed_under_sibling_shape(
     store: &dyn StateStore,
     key: &ArtifactKey,
     expected_source: &str,
-) -> Result<Option<ArtifactRecord>> {
+) -> Result<Vec<ArtifactRecord>> {
     let under = |child: &str, parent: &str| {
         child
             .strip_prefix(parent)
@@ -293,11 +292,125 @@ fn managed_under_sibling_shape(
     Ok(store
         .target_artifacts(&key.target)?
         .into_iter()
-        .find(|record| {
+        .filter(|record| {
             record.key.source == expected_source
                 && (under(&record.key.artifact, &key.artifact)
                     || under(&key.artifact, &record.key.artifact))
-        }))
+        })
+        .collect())
+}
+
+/// What a sibling-shape record says sits at one path at or below the destination.
+enum Listed<'a> {
+    File(&'a ManifestFile),
+    Link(Option<&'a Path>),
+}
+
+/// The entries sibling-shape records list at or below `destination`, keyed by their path
+/// relative to it; `None` when no sibling's recorded path nests with the destination.
+fn listed_by_siblings<'a>(
+    destination: &Path,
+    siblings: &'a [ArtifactRecord],
+) -> Option<BTreeMap<PathBuf, Listed<'a>>> {
+    let mut listed = BTreeMap::new();
+    let mut located = false;
+    for sibling in siblings.iter().filter(|sibling| !sibling.history) {
+        let Some(root) = super::prune::orphan_artifact_path(sibling) else {
+            continue;
+        };
+        if let Ok(below) = root.strip_prefix(destination) {
+            located = true;
+            if sibling.linked {
+                let target = sibling.link_target.as_deref().map(Path::new);
+                listed.insert(below.to_path_buf(), Listed::Link(target));
+            } else if sibling.kind == RecordKind::File {
+                if let Some(file) = sibling.files.first() {
+                    listed.insert(below.to_path_buf(), Listed::File(file));
+                }
+            } else {
+                for file in &sibling.files {
+                    listed.insert(below.join(&file.path), Listed::File(file));
+                }
+            }
+        } else if let Ok(above) = destination.strip_prefix(&root)
+            && !sibling.linked
+        {
+            located = true;
+            for file in &sibling.files {
+                if let Ok(relative) = file.path.strip_prefix(above) {
+                    listed.insert(relative.to_path_buf(), Listed::File(file));
+                }
+            }
+        }
+    }
+    located.then_some(listed)
+}
+
+/// A destination recorded under its counterpart shape is redeployed under its own key, unless
+/// an entry on disk there is not what those records list: an edited or replaced file, or one
+/// no record lists. Siblings whose recorded path does not nest with it prove nothing either way.
+fn classify_sibling_shape(
+    target_path: &Path,
+    siblings: Vec<ArtifactRecord>,
+) -> Result<ArtifactClassification> {
+    if siblings.is_empty() {
+        return Ok(ArtifactClassification::unmanaged(ArtifactState::Foreign));
+    }
+    let destination: PathBuf = target_path.components().collect();
+    let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
+    if let Some(listed) = listed_by_siblings(&destination, &siblings) {
+        let stat = |path: &Path| match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Projection(format!("stat {}: {e}", path.display()))),
+        };
+        for (relative, entry) in &listed {
+            let path = if relative.as_os_str().is_empty() {
+                destination.clone()
+            } else {
+                destination.join(relative)
+            };
+            let Some(meta) = stat(&path)? else {
+                continue;
+            };
+            let unchanged = match entry {
+                Listed::File(file) => matches_manifest(&path, &meta, file)?,
+                Listed::Link(target) => link_change(&path, &meta, *target).is_none(),
+            };
+            if !unchanged {
+                changed.insert(relative.clone());
+            }
+        }
+        if stat(&destination)?.is_some_and(|meta| meta.is_dir()) {
+            let scan = scan_dir_soft(&destination)?;
+            let on_disk = scan.files.into_iter().map(|file| file.path);
+            changed.extend(
+                on_disk
+                    .chain(scan.symlinks)
+                    .filter(|path| !listed.contains_key(path)),
+            );
+        } else if !listed.contains_key(Path::new("")) {
+            changed.insert(PathBuf::new());
+        }
+    }
+    let state = if changed.is_empty() {
+        ArtifactState::Outdated
+    } else {
+        ArtifactState::Modified {
+            changed: changed
+                .into_iter()
+                .map(|relative| {
+                    if relative.as_os_str().is_empty() {
+                        destination.clone()
+                    } else {
+                        relative
+                    }
+                })
+                .collect(),
+        }
+    };
+    let record = siblings.into_iter().next();
+    Ok(ArtifactClassification { state, record })
 }
 
 fn classify_drift(
@@ -339,6 +452,21 @@ pub(super) fn matches_manifest(
         ManifestEntryKind::Link if meta.file_type().is_symlink() => link_matches(path, mf),
         ManifestEntryKind::File | ManifestEntryKind::Link => Ok(false),
     }
+}
+
+/// How the entry at a recorded link's path differs from the link phora deployed. Without a
+/// `recorded` target any symlink counts as that link.
+pub(super) fn link_change(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    recorded: Option<&Path>,
+) -> Option<LocalChange> {
+    if !metadata.file_type().is_symlink() {
+        return Some(LocalChange::Replaced);
+    }
+    let repointed =
+        recorded.is_some_and(|target| std::fs::read_link(path).ok().as_deref() != Some(target));
+    repointed.then_some(LocalChange::Repointed)
 }
 
 fn link_matches(path: &Path, mf: &ManifestFile) -> Result<bool> {

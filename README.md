@@ -394,6 +394,7 @@ you re-pointed — is a conflict. On a TTY, phora asks `[s]kip / [d]elete / [e]j
 [a]bort`: eject forgets the record and keeps the files. Otherwise it stays on disk with
 its record and is reported on every sync as `phora: keeping <source>:<artifact> (<why>)
 at <path>: <what changed>` (`kept_local_change` in `--json`); `--force` deletes it.
+A record whose path phora cannot reconstruct is forgotten and its files stay.
 
 ### Conflicts
 
@@ -812,6 +813,12 @@ binding-scope rejection alongside `template` and `take`.
 nvim = { source = "dotfiles", take = ["nvim/**"], collapse = false }
 ```
 
+When a set changes shape between syncs (one directory ⇄ per-leaf), phora redeploys
+it under the new shape where the destination still holds what it deployed. A file
+edited since, or one phora did not deploy there, is a conflict (see
+[Conflicts](#conflicts)). Leaves that replace a directory symlink are written to a
+real directory in its place, never through the link.
+
 ### Source kinds
 
 A source declares its remote in exactly one kind — never more than one:
@@ -1013,8 +1020,11 @@ Two guardrails apply:
 
 Linked artifacts sit outside the integrity model: their registry record carries
 a `linked` marker and no per-file hashes. `phora verify` skips them, drift detection
-never reports them modified or foreign, `phora list` shows them as `linked`, and
-`phora rebuild-registry` reconstructs the marker without hashing. A link source is a
+never reports the content behind them modified, `phora list` shows them as `linked`, and
+`phora rebuild-registry` reconstructs the marker without hashing. Sync compares the
+link itself with its record: a regular file, a directory, or a re-pointed symlink in
+its place is a conflict (see [Conflicts](#conflicts)), and a link recorded for a
+source path that has since moved is re-pointed at the new path. A link source is a
 live mirror: when a file or directory leaves its offer (deleted, renamed, or no
 longer included), every sync removes the managed symlink, dangling or not, forgets
 its record, prunes the directories it emptied, and reports the removal.
@@ -1022,10 +1032,10 @@ its record, prunes the directories it emptied, and reports the removal.
 the symlink only, and only while it still points where phora pointed it. A regular
 file, directory, or re-pointed symlink in its place is preserved: sync refuses a
 dropped artifact until it is restored or ejected, and `--prune` keeps it (see
-[Sync and update](#sync-and-update)). If the working-tree target
-is deleted or renamed the link reads as missing and is redeployed on the next sync.
-Switching a source between `link` and `copy` replaces the destination on the next
-sync (symlink ⇄ materialized copy, with full integrity restored on `copy`). If a
+[Sync and update](#sync-and-update)). A link that is gone reads as missing and is
+redeployed on the next sync.
+Switching a source between `link` and `copy` replaces an unchanged destination on the
+next sync (symlink ⇄ materialized copy, with full integrity restored on `copy`). If a
 symlink cannot be created (e.g. on Windows without the privilege), phora warns,
 skips that artifact, and continues the rest of the sync.
 
