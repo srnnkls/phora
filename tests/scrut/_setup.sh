@@ -26,6 +26,8 @@ isolate_state() {
 	export XDG_STATE_HOME="$PWD/state"
 	# Git reads $XDG_CONFIG_HOME/git/config beside $HOME/.gitconfig; the user's would run their hooks here.
 	export XDG_CONFIG_HOME="$PWD/config"
+	export GIT_CONFIG_NOSYSTEM=1
+	unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
 	# XDG_DATA_HOME deliberately unset — matches the xdg-base-dirs scope.
 	# TMPDIR per-doc so concurrent suites don't share rebuild staging in the system temp.
 	export TMPDIR="$PWD/tmp"

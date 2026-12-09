@@ -961,11 +961,17 @@ fn cross_target_overlap_diagnostic(
     .sync()
 }
 
-/// Runs after apply, so it counts what this run left behind: every orphan on a plain sync, and
-/// under a prune only the removals it skipped, refused, or kept out of scope.
-fn notify_orphans<R: StateStore>(deploy: &DeployAll<'_, R>, events: &mut SyncEvents) -> Result<()> {
+/// Runs after apply, so it counts what this run left behind. Orphans a prune that ran
+/// (`pruned`) covered and kept are reported apart from those a prune would still remove.
+fn notify_orphans<R: StateStore>(
+    deploy: &DeployAll<'_, R>,
+    pruned: bool,
+    events: &mut SyncEvents,
+) -> Result<()> {
     let emitted = Emitted::from_projection(deploy.projection);
-    let count = orphan_records(deploy.config, deploy.registry, &emitted)?
+    let policy = &deploy.input.options().prune_policy;
+    let orphans = orphan_records(deploy.config, deploy.registry, &emitted)?;
+    let (kept, count) = orphans
         .iter()
         .filter(|orphan| {
             !deploy
@@ -973,9 +979,18 @@ fn notify_orphans<R: StateStore>(deploy: &DeployAll<'_, R>, events: &mut SyncEve
                 .iter()
                 .any(|dropped| dropped.record.key == orphan.record.key)
         })
-        .count();
+        .fold((0, 0), |(kept, rest), orphan| {
+            if pruned && policy.removes(&orphan.record) {
+                (kept + 1, rest)
+            } else {
+                (kept, rest + 1)
+            }
+        });
     if count > 0 {
         events.push_warning(SyncWarning::OrphanedRecords { count });
+    }
+    if kept > 0 {
+        events.push_warning(SyncWarning::OrphansKeptByPrune { count: kept });
     }
     Ok(())
 }
@@ -1395,7 +1410,7 @@ where
     }
     let mut had_failures = run.had_failures;
     let registry: &dyn StateStore = deploy.registry;
-    notify_orphans(deploy, &mut run.events)?;
+    notify_orphans(deploy, !run.had_failures, &mut run.events)?;
 
     deploy.input.sink().phase_started(Phase::Hooks);
     let (hook_results, stripped_transitive_hooks) = run_all_hooks(
@@ -1911,13 +1926,7 @@ fn live_recorded_artifacts(registry: &dyn StateStore) -> Result<Vec<ArtifactReco
     let ejected = crate::sync::state::ejected_index(registry, &recorded)?;
     Ok(recorded
         .into_iter()
-        .filter(|r| {
-            !ejected.contains(&(
-                r.key.target.clone(),
-                r.key.source.clone(),
-                r.key.artifact.clone(),
-            ))
-        })
+        .filter(|r| !ejected.covers(&r.key))
         .collect())
 }
 

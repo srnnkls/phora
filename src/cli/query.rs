@@ -365,8 +365,7 @@ pub fn where_cmd(registry: &dyn StateStore, filter: &WhereFilter) -> Result<Vec<
                 targets: Vec::new(),
             });
         let k = &record.key;
-        let target = if ejected.contains(&(k.target.clone(), k.source.clone(), k.artifact.clone()))
-        {
+        let target = if ejected.covers(k) {
             format!("{} (ejected)", k.target)
         } else {
             k.target.clone()

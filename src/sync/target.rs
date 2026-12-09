@@ -1500,6 +1500,7 @@ fn deploy_link(
         deploy_root: Some(deploy_root),
         layout_separator: entry.layout.persisted_separator(),
         link_target: Some(target.to_string_lossy().into_owned()),
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     let staging_base = target_parent(entry.artifact_dst).join(".phora-stage");
     link_artifact(
@@ -1765,6 +1766,7 @@ mod kind_aware_layout_tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -1928,6 +1930,7 @@ mod kind_aware_layout_tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let base = record_manifest_base(&target, &rec);

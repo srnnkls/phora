@@ -337,10 +337,7 @@ fn unejected_records(dir: &Path, root: &Path) -> Result<(usize, Vec<RebasedRecor
     let total = records.len();
     let unejected: Vec<_> = records
         .into_iter()
-        .filter(|record| {
-            let key = &record.key;
-            !ejected.contains(&(key.target.clone(), key.source.clone(), key.artifact.clone()))
-        })
+        .filter(|record| !ejected.covers(&record.key))
         .map(|record| {
             let destination = orphan_artifact_path(&record).and_then(|destination| {
                 NormalPath::lexical(&normalize_history_deploy_root_at(root, &destination))

@@ -95,32 +95,18 @@ fn classify_artifact_state(
     key: &ArtifactKey,
     expected_vars_digest: Option<&str>,
 ) -> Result<ArtifactClassification> {
-    let is_ejected = ejected.iter().any(|e| {
-        e.source == expected_source
-            && (e.artifact == artifact_name
-                || artifact_name.starts_with(&format!("{}/", e.artifact))
-                || e.artifact.starts_with(&format!("{artifact_name}/")))
-    });
-    if is_ejected {
+    if ejected
+        .iter()
+        .any(|entry| entry.covers(expected_source, artifact_name))
+    {
         return Ok(ArtifactClassification::unmanaged(ArtifactState::Ejected));
     }
 
-    match target_path.try_exists() {
-        Ok(false) => {
-            return Ok(ArtifactClassification::unmanaged(ArtifactState::Missing));
-        }
-        Ok(true) => {}
-        Err(e) => {
-            return Err(Error::Projection(format!(
-                "stat {}: {e}",
-                target_path.display()
-            )));
-        }
-    }
+    let Some(entry) = destination_entry(target_path, store, key)? else {
+        return Ok(ArtifactClassification::unmanaged(ArtifactState::Missing));
+    };
 
-    if std::fs::symlink_metadata(target_path)
-        .is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
-    {
+    if entry.is_file() || entry.file_type().is_symlink() {
         return check_file_artifact_state(
             target_path,
             expected_source,
@@ -202,6 +188,30 @@ fn classify_artifact_state(
         expected_vars_digest,
     );
     Ok(ArtifactClassification::managed(state, record))
+}
+
+/// The entry at a destination, read without following a link; `None` while nothing is there.
+/// A deployed link whose source path is gone also reads as nothing, so it is redeployed; any
+/// other dangling link is an entry phora did not put there.
+fn destination_entry(
+    target_path: &Path,
+    store: &dyn StateStore,
+    key: &ArtifactKey,
+) -> Result<Option<std::fs::Metadata>> {
+    let entry = match std::fs::symlink_metadata(target_path) {
+        Ok(entry) => entry,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Error::Projection(format!(
+                "stat {}: {e}",
+                target_path.display()
+            )));
+        }
+    };
+    let dangling_deployed_link = entry.file_type().is_symlink()
+        && !target_path.exists()
+        && store.artifact(key)?.is_some_and(|record| record.linked);
+    Ok((!dangling_deployed_link).then_some(entry))
 }
 
 /// Drift check when the target IS a single renamed FILE, not a directory of recorded files.
@@ -435,23 +445,66 @@ fn classify_drift(
     ArtifactState::Clean
 }
 
-/// Whether the entry at `path` still holds what `mf` recorded: a regular file by size and mtime,
-/// else by content; a link by its target bytes.
+/// Whether the entry at `path` still holds what `mf` recorded: a regular file by its bytes, a
+/// link by its target bytes. Its callers delete or overwrite on the answer, and a rewrite of equal
+/// length within the staging second passes a comparison of size and mtime.
 pub(super) fn matches_manifest(
     path: &Path,
     meta: &std::fs::Metadata,
     mf: &ManifestFile,
 ) -> Result<bool> {
     match mf.kind {
-        ManifestEntryKind::File if meta.is_file() => {
-            if meta.len() == mf.size && mtime_secs(meta, path)? == mf.mtime {
-                return Ok(true);
-            }
-            Ok(revalidate_file(path, meta, mf)?.is_some())
-        }
+        ManifestEntryKind::File if meta.is_file() => Ok(revalidate_file(path, meta, mf)?.is_some()),
         ManifestEntryKind::Link if meta.file_type().is_symlink() => link_matches(path, mf),
         ManifestEntryKind::File | ManifestEntryKind::Link => Ok(false),
     }
+}
+
+/// The listed files under `root` whose bytes no longer hash to what `record` holds.
+fn content_changes(root: &Path, record: &ArtifactRecord) -> Result<Vec<PathBuf>> {
+    let single = record.kind == RecordKind::File;
+    let mut changed = Vec::new();
+    for mf in &record.files {
+        if !matches!(mf.kind, ManifestEntryKind::File) {
+            continue;
+        }
+        let path = if single {
+            root.to_path_buf()
+        } else {
+            root.join(&mf.path)
+        };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_file() && revalidate_file(&path, &meta, mf)?.is_none() {
+            changed.push(if single { path } else { mf.path.clone() });
+        }
+    }
+    Ok(changed)
+}
+
+/// Replaces the verdict size and mtime gave on a managed copy at `root` with one read from its
+/// bytes. For an artifact the caller is about to overwrite or remove.
+pub(super) fn with_content_proof(
+    observation: ObservedArtifact<ArtifactRecord>,
+    root: &Path,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let ObservedArtifact::Managed(mut managed) = observation else {
+        return Ok(observation);
+    };
+    let by_stat = matches!(
+        managed.condition,
+        ManagedCondition::Clean
+            | ManagedCondition::MetadataChangedButContentClean { .. }
+            | ManagedCondition::Outdated
+    );
+    if by_stat && !managed.record.linked {
+        let changed = content_changes(root, &managed.record)?;
+        if !changed.is_empty() {
+            managed.condition = ManagedCondition::Modified { changed };
+        }
+    }
+    Ok(ObservedArtifact::Managed(managed))
 }
 
 /// How the entry at a recorded link's path differs from the link phora deployed. Without a
@@ -670,6 +723,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -708,6 +762,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -895,6 +950,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -1109,6 +1165,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 

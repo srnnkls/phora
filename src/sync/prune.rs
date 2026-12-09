@@ -3,8 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, LayoutConfig, LayoutKind};
 use crate::error::{Error, Result};
-use crate::source::SourceStore;
-use crate::sync::state::{ArtifactRecord, StateStore};
+use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
 
 use super::confine::ProtectedPathSet;
 use super::{DeployAll, persisted_manifest_relative_path, remove_orphan_path};
@@ -139,6 +138,13 @@ impl Emitted {
     pub(crate) fn emit(&mut self, target: &str, identity: &str, artifact: &str) {
         self.artifacts
             .insert((target.to_owned(), identity.to_owned(), artifact.to_owned()));
+    }
+
+    /// Whether a checked binding of `target` emits an artifact `entry` releases.
+    fn emits_under(&self, target: &str, entry: &crate::sync::state::Ejection) -> bool {
+        self.artifacts.iter().any(|(emitting, source, artifact)| {
+            emitting == target && entry.covers(source, artifact)
+        })
     }
 
     fn deselects(&self, record: &ArtifactRecord) -> bool {
@@ -410,8 +416,13 @@ where
     R: StateStore,
 {
     let (records, adopted) = index_observed_records(observed);
-    let live_paths = live_paths_by_source(projection, ctx.config);
-    let mut emptied = EmptiedDirectories::default();
+    let mut pass = RemovalPass {
+        live_paths: live_paths_by_source(projection, ctx.config),
+        live: LiveArtifacts::from_projection(projection, ctx.config),
+        force: crate::sync::model::ReconciliationPolicy::from(&ctx.input.options()).force,
+        forgotten: Vec::new(),
+        emptied: EmptiedDirectories::default(),
+    };
     for row in collect_removal_rows(changes) {
         let (target, source, artifact) = row.key;
         let Some(record) = records.get(&row.key).copied() else {
@@ -422,17 +433,24 @@ where
         if adopted.contains(&row.key) {
             continue;
         }
-        apply_removal(
-            &row,
-            record,
-            decisions,
-            ctx,
-            &live_paths,
-            &mut emptied,
-            events,
-        )?;
+        apply_removal(&row, record, decisions, ctx, &mut pass, events)?;
     }
-    emptied.sweep(ctx.config, ctx.registry, events)
+    let emitted = Emitted::from_projection(projection);
+    for key in &pass.forgotten {
+        forget_ejections(key, &emitted, ctx.registry)?;
+    }
+    pass.emptied.sweep(ctx.config, ctx.registry, events)
+}
+
+/// What one removal pass carries across its rows.
+struct RemovalPass {
+    live_paths: LivePathsBySource,
+    live: LiveArtifacts,
+    /// The run overwrites and deletes without asking.
+    force: bool,
+    /// Records forgotten with their files left in place.
+    forgotten: Vec<ArtifactKey>,
+    emptied: EmptiedDirectories,
 }
 
 fn apply_removal<R>(
@@ -440,8 +458,7 @@ fn apply_removal<R>(
     record: &ArtifactRecord,
     decisions: &ConflictDecisions,
     ctx: &DeployAll<'_, R>,
-    live_paths: &LivePathsBySource,
-    emptied: &mut EmptiedDirectories,
+    pass: &mut RemovalPass,
     events: &mut SyncEvents,
 ) -> Result<()>
 where
@@ -473,18 +490,16 @@ where
             return Ok(());
         }
     }
-    let removal = remove_reconciled_record(
-        record,
-        located,
-        ctx.config,
-        ctx.backend,
-        ctx.registry,
-        live_paths,
-        events,
-    )?;
+    let confirmed = pass.force || row.change.is_some();
+    let removal = remove_reconciled_record(record, located, confirmed, ctx, pass, events)?;
     match removal {
-        Removal::Kept | Removal::Forgotten => {}
-        Removal::Released(path) if row.reason != RemovalReason::Pruned => {
+        Removal::Kept => {}
+        Removal::Vanished => pass.emptied.record(ctx.config, record),
+        Removal::Conflict(path, change) => {
+            report_kept(record, path, &change, row.reason, true, events);
+        }
+        Removal::Forgotten => pass.forgotten.push(record.key.clone()),
+        Removal::Released(path) => {
             events.push_warning(SyncWarning::ReleasedUnderLive {
                 source: source.to_owned(),
                 artifact: artifact.to_owned(),
@@ -492,10 +507,8 @@ where
                 reason: row.reason,
             });
         }
-        Removal::Deleted | Removal::Released(_) => {
-            if matches!(removal, Removal::Deleted) {
-                emptied.record(ctx.config, record);
-            }
+        Removal::Deleted => {
+            pass.emptied.record(ctx.config, record);
             events.push_applied(AppliedChange::Removed {
                 target: target.to_owned(),
                 source: source.to_owned(),
@@ -505,6 +518,64 @@ where
         }
     }
     Ok(())
+}
+
+/// The live artifacts of every target, by destination.
+#[derive(Default)]
+pub(super) struct LiveArtifacts {
+    keys: BTreeMap<PathBuf, Vec<ArtifactKey>>,
+}
+
+impl LiveArtifacts {
+    pub(super) fn from_projection(projection: &Projection, config: &Config) -> Self {
+        let mut live = Self::default();
+        for target_projection in &projection.targets {
+            let Some(target) = config.targets.get(&target_projection.target) else {
+                continue;
+            };
+            for binding in &target_projection.bindings {
+                for item in projected_artifacts(binding) {
+                    let destination = target.expanded_path().join(item.destination.as_str());
+                    live.keys.entry(destination).or_default().push(ArtifactKey {
+                        target: target_projection.target.clone(),
+                        source: binding.identity.clone(),
+                        artifact: item.materialization.published_key().to_owned(),
+                    });
+                }
+            }
+        }
+        live
+    }
+
+    /// The keys of the artifacts whose destination is `path`, lies above it or lies below it.
+    fn nesting_with<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = &'a ArtifactKey> {
+        let above = path
+            .ancestors()
+            .skip(1)
+            .filter_map(|ancestor| self.keys.get(ancestor));
+        let at_or_below = self
+            .keys
+            .range::<Path, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
+            .take_while(move |(destination, _)| destination.starts_with(path))
+            .map(|(_, keys)| keys);
+        above.chain(at_or_below).flatten()
+    }
+
+    fn nests_with(&self, path: &Path) -> bool {
+        self.nesting_with(path).next().is_some()
+    }
+
+    /// Whether every live artifact nesting with `path` has a record. One that was skipped as a
+    /// conflict, or is ejected, has none, and the retiring record is then the only one that
+    /// names the files below it.
+    fn records_all_at(&self, path: &Path, registry: &dyn StateStore) -> Result<bool> {
+        for key in self.nesting_with(path) {
+            if registry.artifact(key)?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 pub(super) fn live_paths_by_source(projection: &Projection, config: &Config) -> LivePathsBySource {
@@ -530,10 +601,12 @@ pub(super) fn live_paths_by_source(projection: &Projection, config: &Config) -> 
 
 /// How the artifact at `path` differs from what phora deployed there; `None` while it is
 /// unchanged or already gone. A link is unchanged while it is a symlink reading the recorded
-/// target (any symlink for a legacy record without one); a copy while its files match the record.
+/// target; a legacy record without one vouches for a link that resolves inside `source_root`,
+/// and for any symlink once its source left config. A copy is unchanged while its files match.
 pub(super) fn detect_local_change(
     record: &ArtifactRecord,
     path: &Path,
+    source_root: Option<&Path>,
     registry: &dyn StateStore,
 ) -> Result<Option<LocalChange>> {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
@@ -541,7 +614,15 @@ pub(super) fn detect_local_change(
     };
     if record.linked {
         let recorded = record.link_target.as_deref().map(Path::new);
-        return Ok(super::inspect::link_change(path, &metadata, recorded));
+        let change = super::inspect::link_change(path, &metadata, recorded);
+        let strayed = change.is_none()
+            && recorded.is_none()
+            && source_root.is_some_and(|root| !resolves_within(path, root));
+        return Ok(if strayed {
+            Some(LocalChange::Repointed)
+        } else {
+            change
+        });
     }
     let ejected = registry.ejections(&record.key.target)?;
     let observation = super::inspect::inspect(
@@ -553,6 +634,7 @@ pub(super) fn detect_local_change(
         &record.key,
         record.vars_digest.as_deref(),
     )?;
+    let observation = super::inspect::with_content_proof(observation, path)?;
     Ok(match observation {
         ObservedArtifact::Managed(ManagedArtifact {
             condition: ManagedCondition::Modified { changed },
@@ -561,6 +643,13 @@ pub(super) fn detect_local_change(
         ObservedArtifact::Foreign(_) | ObservedArtifact::Ejected => Some(LocalChange::Replaced),
         ObservedArtifact::Missing | ObservedArtifact::Managed(_) => None,
     })
+}
+
+fn resolves_within(link: &Path, root: &Path) -> bool {
+    match (link.canonicalize(), root.canonicalize()) {
+        (Ok(reached), Ok(root)) => reached.starts_with(root),
+        _ => false,
+    }
 }
 
 /// Reports an artifact a removal leaves in place; its record stays, so the next sync asks again.
@@ -640,10 +729,15 @@ pub(super) fn locate_removal(
 
 /// What a removal did with an artifact.
 enum Removal {
+    /// The record is gone and nothing phora deployed for it remains at its path.
     Deleted,
+    /// The record is gone; nothing of it was on disk to delete.
+    Vanished,
+    /// The record stays: the artifact at the path changed after it was observed.
+    Conflict(PathBuf, LocalChange),
     /// The record was forgotten; its path belongs to a live destination and stays.
     Released(PathBuf),
-    /// The record was forgotten; its ejected files belong to the user and stay.
+    /// The record was forgotten; its files are ejected or cannot be located, and stay.
     Forgotten,
     Kept,
 }
@@ -653,20 +747,40 @@ pub(super) fn is_ejected(record: &ArtifactRecord, registry: &dyn StateStore) -> 
     Ok(registry
         .ejections(&record.key.target)?
         .iter()
-        .any(|ejection| {
-            ejection.source == record.key.source && ejection.artifact == record.key.artifact
-        }))
+        .any(|ejection| ejection.covers(&record.key.source, &record.key.artifact)))
 }
 
-fn remove_reconciled_record(
+/// Drops the entries that released the forgotten record `key`, keeping those a desired artifact
+/// of its binding still matches.
+fn forget_ejections(key: &ArtifactKey, emitted: &Emitted, registry: &dyn StateStore) -> Result<()> {
+    let entries = registry.ejections(&key.target)?;
+    let kept: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            !entry.covers(&key.source, &key.artifact) || emitted.emits_under(&key.target, entry)
+        })
+        .cloned()
+        .collect();
+    if kept.len() != entries.len() {
+        registry.save_ejections(&key.target, &kept)?;
+    }
+    Ok(())
+}
+
+fn remove_reconciled_record<R>(
     record: &ArtifactRecord,
     located: Result<Option<PathBuf>>,
-    config: &Config,
-    backend: &dyn SourceStore,
-    registry: &dyn StateStore,
-    live_paths: &LivePathsBySource,
+    confirmed: bool,
+    ctx: &DeployAll<'_, R>,
+    pass: &mut RemovalPass,
     events: &mut SyncEvents,
-) -> Result<Removal> {
+) -> Result<Removal>
+where
+    R: StateStore,
+{
+    let (config, backend) = (ctx.config, ctx.backend);
+    let registry: &dyn StateStore = ctx.registry;
+    let live_paths = &pass.live_paths;
     if is_ejected(record, registry)? {
         registry.remove_artifact(&record.key)?;
         return Ok(Removal::Forgotten);
@@ -674,15 +788,13 @@ fn remove_reconciled_record(
     let path = match located {
         Ok(Some(path)) => path,
         Ok(None) => {
-            if record.deploy_root.is_some() {
-                events.push_warning(SyncWarning::OrphanRecordPathUnknown {
-                    source: record.key.source.clone(),
-                    artifact: record.key.artifact.clone(),
-                    layout: record.layout.clone(),
-                });
-            }
+            events.push_warning(SyncWarning::OrphanRecordPathUnknown {
+                source: record.key.source.clone(),
+                artifact: record.key.artifact.clone(),
+                layout: record.layout.clone(),
+            });
             registry.remove_artifact(&record.key)?;
-            return Ok(Removal::Deleted);
+            return Ok(Removal::Forgotten);
         }
         Err(error) => {
             let path = recorded_destination(config, record).unwrap_or_default();
@@ -699,22 +811,28 @@ fn remove_reconciled_record(
         }
     };
     let target = record.key.target.as_str();
-    if config.targets.contains_key(target) {
-        if overlaps_any_live_dest(&path, live_paths, target) {
-            if path.exists()
-                && overlaps_foreign_live_dest(&path, live_paths, target, &record.key.source)
-            {
-                return Ok(Removal::Kept);
-            }
-            if path.exists() {
-                prune_stale_manifest_children(&path, record, live_paths, target)?;
-            }
-            super::detach_history_overlay(record, &path, backend)?;
-            registry.remove_artifact(&record.key)?;
-            return Ok(Removal::Deleted);
-        }
-    } else if registry.artifact(&record.key)?.is_none() {
+    let configured = config.targets.contains_key(target);
+    if !configured && registry.artifact(&record.key)?.is_none() {
         return Ok(Removal::Kept);
+    }
+    if !record.linked && !record.history {
+        return remove_listed_leaves(record, &path, confirmed, config, registry, pass);
+    }
+    if configured && overlaps_any_live_dest(&path, live_paths, target) {
+        if path.exists()
+            && overlaps_foreign_live_dest(&path, live_paths, target, &record.key.source)
+        {
+            return Ok(Removal::Kept);
+        }
+        let stays = std::fs::symlink_metadata(&path).is_ok()
+            && !prune_stale_manifest_children(&path, record, live_paths, target)?;
+        super::detach_history_overlay(record, &path, backend)?;
+        registry.remove_artifact(&record.key)?;
+        return Ok(if stays {
+            Removal::Released(path)
+        } else {
+            Removal::Deleted
+        });
     }
     if overlaps_any_live_path(&path, live_paths) {
         return Ok(
@@ -725,11 +843,258 @@ fn remove_reconciled_record(
             },
         );
     }
+    let entry = std::fs::symlink_metadata(&path);
+    if record.linked && entry.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
+        pass.emptied.keep_or_sweep(config, record, [path]);
+        registry.remove_artifact(&record.key)?;
+        return Ok(Removal::Vanished);
+    }
     remove_orphan_path(&path)
         .map_err(|error| Error::Sync(format!("prune {}: {error}", path.display())))?;
     super::detach_history_overlay(record, &path, backend)?;
     registry.remove_artifact(&record.key)?;
-    Ok(Removal::Deleted)
+    Ok(if entry.is_ok() {
+        Removal::Deleted
+    } else {
+        Removal::Vanished
+    })
+}
+
+/// One entry a copy record lists, and what sits at its path.
+struct ListedLeaf {
+    path: PathBuf,
+    relative: PathBuf,
+    state: LeafState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeafState {
+    Absent,
+    /// It nests with a live destination, so it is that artifact's to keep or replace.
+    UnderLive,
+    /// A symlink or a file sits where a directory above it was deployed.
+    Blocked,
+    Matches,
+    Differs,
+}
+
+/// What sits at the root of a copy record.
+enum RecordedRoot {
+    Absent,
+    /// The entry a file record lists, or anything but a directory where one was deployed.
+    Entry,
+    Directory,
+}
+
+fn recorded_root(record: &ArtifactRecord, root: &Path) -> Result<RecordedRoot> {
+    match std::fs::symlink_metadata(root) {
+        Ok(metadata) if record.kind == crate::sync::state::RecordKind::Dir && metadata.is_dir() => {
+            Ok(RecordedRoot::Directory)
+        }
+        Ok(_) => Ok(RecordedRoot::Entry),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RecordedRoot::Absent),
+        Err(error) => Err(Error::Sync(format!(
+            "inspect recorded root {}: {error}",
+            root.display()
+        ))),
+    }
+}
+
+/// Every entry a copy record lists below its directory `root`, compared with the disk. An entry
+/// the record does not list is never part of the answer.
+fn survey_listed_leaves(
+    record: &ArtifactRecord,
+    root: &Path,
+    live: &LiveArtifacts,
+) -> Result<Vec<ListedLeaf>> {
+    let mut leaves = Vec::with_capacity(record.files.len());
+    for file in &record.files {
+        let relative = persisted_manifest_relative_path(&file.path)?;
+        let path = root.join(relative.as_str());
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => Some(metadata),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                None
+            }
+            Err(error) => {
+                return Err(Error::Sync(format!(
+                    "inspect recorded leaf {}: {error}",
+                    path.display()
+                )));
+            }
+        };
+        let state = if live.nests_with(&path) {
+            if entry.is_some() {
+                LeafState::UnderLive
+            } else {
+                LeafState::Absent
+            }
+        } else if has_symlink_ancestor(root, &path)? {
+            LeafState::Blocked
+        } else {
+            match &entry {
+                None => LeafState::Absent,
+                Some(metadata) if super::inspect::matches_manifest(&path, metadata, file)? => {
+                    LeafState::Matches
+                }
+                Some(_) => LeafState::Differs,
+            }
+        };
+        leaves.push(ListedLeaf {
+            path,
+            relative: file.path.clone(),
+            state,
+        });
+    }
+    Ok(leaves)
+}
+
+/// How a retiring copy record's entries differ from what phora deployed, judged entry by entry.
+/// An absent entry is no change, nor is one a live artifact holds; an entry the record does not
+/// list is not looked at, since a removal never touches it.
+pub(super) fn retiring_copy_change(
+    record: &ArtifactRecord,
+    root: &Path,
+    live: &LiveArtifacts,
+) -> Result<Option<LocalChange>> {
+    let rebuilt = record.provenance == crate::sync::state::Provenance::Rebuilt;
+    let modified = |changed| Some(LocalChange::Modified { changed });
+    match recorded_root(record, root)? {
+        RecordedRoot::Absent => Ok(None),
+        RecordedRoot::Entry if live.nests_with(root) => Ok(None),
+        RecordedRoot::Entry => {
+            let kept = match (record.kind, record.files.first()) {
+                (crate::sync::state::RecordKind::File, Some(file)) => {
+                    let metadata = std::fs::symlink_metadata(root).map_err(|error| {
+                        Error::Sync(format!("inspect recorded leaf {}: {error}", root.display()))
+                    })?;
+                    super::inspect::matches_manifest(root, &metadata, file)?
+                }
+                _ => false,
+            };
+            Ok(if !kept {
+                modified(vec![root.to_path_buf()])
+            } else if rebuilt {
+                Some(LocalChange::Unproven)
+            } else {
+                None
+            })
+        }
+        RecordedRoot::Directory => {
+            let leaves = survey_listed_leaves(record, root, live)?;
+            let changed: Vec<PathBuf> = leaves
+                .iter()
+                .filter(|leaf| matches!(leaf.state, LeafState::Differs | LeafState::Blocked))
+                .map(|leaf| leaf.relative.clone())
+                .collect();
+            Ok(if !changed.is_empty() {
+                modified(changed)
+            } else if rebuilt && leaves.iter().any(|leaf| leaf.state == LeafState::Matches) {
+                Some(LocalChange::Unproven)
+            } else {
+                None
+            })
+        }
+    }
+}
+
+/// Removes what a copy record lists and nothing else: an entry that still matches goes, one that
+/// differs goes once the removal was `confirmed`, and a directory in an entry's place stays. The
+/// record stays whole while an entry changed unasked, or while one lies under a live artifact
+/// that has no record to answer for it.
+fn remove_listed_leaves(
+    record: &ArtifactRecord,
+    root: &Path,
+    confirmed: bool,
+    config: &Config,
+    registry: &dyn StateStore,
+    pass: &mut RemovalPass,
+) -> Result<Removal> {
+    let mut named: BTreeSet<PathBuf> = BTreeSet::new();
+    let leaves = match recorded_root(record, root)? {
+        RecordedRoot::Absent => Vec::new(),
+        RecordedRoot::Directory => {
+            named.insert(root.to_path_buf());
+            survey_listed_leaves(record, root, &pass.live)?
+        }
+        RecordedRoot::Entry => vec![ListedLeaf {
+            path: root.to_path_buf(),
+            relative: root.to_path_buf(),
+            state: if pass.live.nests_with(root) {
+                LeafState::UnderLive
+            } else {
+                match retiring_copy_change(record, root, &pass.live)? {
+                    Some(LocalChange::Modified { .. }) => LeafState::Differs,
+                    _ => LeafState::Matches,
+                }
+            },
+        }],
+    };
+    if !confirmed {
+        let changed: Vec<PathBuf> = leaves
+            .iter()
+            .filter(|leaf| leaf.state == LeafState::Differs)
+            .map(|leaf| leaf.relative.clone())
+            .collect();
+        if !changed.is_empty() {
+            return Ok(Removal::Conflict(
+                root.to_path_buf(),
+                LocalChange::Modified { changed },
+            ));
+        }
+    }
+    let mut deleted = false;
+    let mut under_live = false;
+    let mut answered = true;
+    for leaf in &leaves {
+        match leaf.state {
+            LeafState::Absent | LeafState::Blocked => {}
+            LeafState::UnderLive => {
+                under_live = true;
+                answered &= pass.live.records_all_at(&leaf.path, registry)?;
+                continue;
+            }
+            LeafState::Matches | LeafState::Differs => {
+                let is_directory =
+                    std::fs::symlink_metadata(&leaf.path).is_ok_and(|metadata| metadata.is_dir());
+                if is_directory {
+                    named.insert(leaf.path.clone());
+                } else {
+                    std::fs::remove_file(&leaf.path).map_err(|error| {
+                        Error::Sync(format!("prune {}: {error}", leaf.path.display()))
+                    })?;
+                    deleted = true;
+                }
+            }
+        }
+        named.extend(
+            leaf.path
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(root))
+                .map(Path::to_path_buf),
+        );
+    }
+    for stamp in record.directories.iter().flatten() {
+        named.insert(root.join(&stamp.path).components().collect());
+    }
+    pass.emptied.keep_or_sweep(config, record, named);
+    if !answered {
+        return Ok(Removal::Kept);
+    }
+    registry.remove_artifact(&record.key)?;
+    Ok(if deleted {
+        Removal::Deleted
+    } else if under_live {
+        Removal::Released(root.to_path_buf())
+    } else {
+        Removal::Vanished
+    })
 }
 
 fn release_under_live_destination(
@@ -792,18 +1157,19 @@ fn confine_orphan(
     )
 }
 
+/// Deletes the files of a directory record no live artifact holds; returns whether any went.
 fn prune_stale_manifest_children(
     artifact_root: &Path,
     record: &ArtifactRecord,
     live_paths: &LivePathsBySource,
     target: &str,
-) -> Result<()> {
+) -> Result<bool> {
     if record.linked || record.kind != crate::sync::state::RecordKind::Dir {
-        return Ok(());
+        return Ok(false);
     }
     let root_metadata = match std::fs::symlink_metadata(artifact_root) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
             return Err(Error::Sync(format!(
                 "inspect stale artifact root {}: {error}",
@@ -812,8 +1178,9 @@ fn prune_stale_manifest_children(
         }
     };
     if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut deleted = false;
     let mut empty_dir_candidates = BTreeSet::new();
     for file in &record.files {
         let relative = persisted_manifest_relative_path(&file.path)?;
@@ -829,8 +1196,12 @@ fn prune_stale_manifest_children(
             Ok(metadata) if !super::inspect::matches_manifest(&stale_path, &metadata, file)? => {
                 continue;
             }
-            Ok(_) => remove_orphan_path(&stale_path)
-                .map_err(|error| Error::Sync(format!("prune {}: {error}", stale_path.display())))?,
+            Ok(_) => {
+                remove_orphan_path(&stale_path).map_err(|error| {
+                    Error::Sync(format!("prune {}: {error}", stale_path.display()))
+                })?;
+                deleted = true;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(Error::Sync(format!(
@@ -866,13 +1237,23 @@ fn prune_stale_manifest_children(
             }
         }
     }
-    Ok(())
+    Ok(deleted)
 }
 
 pub(super) fn recorded_destination(config: &Config, record: &ArtifactRecord) -> Option<PathBuf> {
     match config.targets.get(&record.key.target) {
         Some(target) => Some(removal_destination(target, record)),
         None => orphan_artifact_path(record),
+    }
+}
+
+fn deploy_root(config: &Config, record: &ArtifactRecord) -> Option<PathBuf> {
+    match record.deploy_root.as_deref() {
+        Some(root) => Some(PathBuf::from(root)),
+        None => config
+            .targets
+            .get(&record.key.target)
+            .map(crate::config::Target::expanded_path),
     }
 }
 
@@ -886,12 +1267,8 @@ impl EmptiedDirectories {
         let Some(removed) = recorded_destination(config, record) else {
             return;
         };
-        let root = match record.deploy_root.as_deref() {
-            Some(root) => PathBuf::from(root),
-            None => match config.targets.get(&record.key.target) {
-                Some(target) => target.expanded_path(),
-                None => return,
-            },
+        let Some(root) = deploy_root(config, record) else {
+            return;
         };
         let mut parent = removed.parent();
         while let Some(dir) = parent {
@@ -901,6 +1278,25 @@ impl EmptiedDirectories {
             self.candidates.insert(dir.to_path_buf());
             parent = dir.parent();
         }
+    }
+
+    /// Adds the directories a removal emptied below the deploy root, and whatever directory it
+    /// left in an entry's place: the sweep removes the empty ones and reports the rest.
+    fn keep_or_sweep(
+        &mut self,
+        config: &Config,
+        record: &ArtifactRecord,
+        directories: impl IntoIterator<Item = PathBuf>,
+    ) {
+        let Some(root) = deploy_root(config, record) else {
+            return;
+        };
+        self.candidates.extend(
+            directories
+                .into_iter()
+                .filter(|dir| *dir != root && dir.starts_with(&root)),
+        );
+        self.record(config, record);
     }
 
     pub(super) fn sweep(
@@ -940,7 +1336,8 @@ impl EmptiedDirectories {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
-                    if !kept.iter().any(|path| path.starts_with(&dir)) {
+                    let managed = tracked.iter().any(|path| dir.starts_with(path));
+                    if !managed && !kept.iter().any(|path| path.starts_with(&dir)) {
                         events.push_warning(SyncWarning::PruneKeptDirectory { path: dir.clone() });
                     }
                     kept.push(dir);
@@ -1008,7 +1405,7 @@ fn diagnose_unreconstructable_orphan(record: &ArtifactRecord) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::state::{ArtifactKey, RecordKind};
+    use crate::sync::state::RecordKind;
 
     fn orphan_record(layout: &str, separator: Option<&str>) -> ArtifactRecord {
         ArtifactRecord {
@@ -1037,6 +1434,7 @@ mod tests {
             deploy_root: Some("/deploy".to_owned()),
             layout_separator: separator.map(str::to_owned),
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 

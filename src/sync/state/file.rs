@@ -94,6 +94,23 @@ pub struct ArtifactRecord {
     /// it still reads this. `None` on copies and legacy linked records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_target: Option<String>,
+    #[serde(default, skip_serializing_if = "is_deployed")]
+    pub provenance: Provenance,
+}
+
+/// What stands behind a record.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Provenance {
+    /// A deploy wrote the files and the record together.
+    #[default]
+    Deployed,
+    /// `rebuild-registry` wrote the record from what the disk held.
+    Rebuilt,
+}
+
+fn is_deployed(provenance: impl Borrow<Provenance>) -> bool {
+    matches!(provenance.borrow(), Provenance::Deployed)
 }
 
 /// Inputs that make a history record's linked-worktree address complete at construction.
@@ -184,6 +201,7 @@ impl ArtifactRecord {
             deploy_root,
             layout_separator,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 }
@@ -235,6 +253,23 @@ pub struct Ejection {
     pub ejected_at: String,
 }
 
+impl Ejection {
+    /// Whether this entry releases `artifact` of `source`: the same name, or one nested above
+    /// or below it.
+    #[must_use]
+    pub fn covers(&self, source: &str, artifact: &str) -> bool {
+        let nested = |outer: &str, inner: &str| {
+            inner
+                .strip_prefix(outer)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        self.source == source
+            && (self.artifact == artifact
+                || nested(&self.artifact, artifact)
+                || nested(artifact, &self.artifact))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HookState {
     pub hook_id: String,
@@ -243,7 +278,25 @@ pub struct HookState {
 
 pub use crate::digest::Digest;
 
-/// `(target, source, artifact)` keys ejected across every target `records` span — lets readers tell a kept-but-ejected record from a managed one.
+/// The ejection entries of every target a set of records spans.
+#[derive(Debug, Default)]
+pub struct EjectedIndex {
+    by_target: std::collections::BTreeMap<String, Vec<Ejection>>,
+}
+
+impl EjectedIndex {
+    /// Whether an entry of the record's target releases it.
+    #[must_use]
+    pub fn covers(&self, key: &ArtifactKey) -> bool {
+        self.by_target.get(&key.target).is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.covers(&key.source, &key.artifact))
+        })
+    }
+}
+
+/// Ejection entries across every target `records` span — lets readers tell a kept-but-ejected record from a managed one.
 ///
 /// # Errors
 ///
@@ -251,14 +304,14 @@ pub use crate::digest::Digest;
 pub fn ejected_index(
     registry: &dyn StateStore,
     records: &[ArtifactRecord],
-) -> Result<std::collections::HashSet<(String, String, String)>> {
+) -> Result<EjectedIndex> {
     let targets: std::collections::BTreeSet<&str> =
         records.iter().map(|r| r.key.target.as_str()).collect();
-    let mut index = std::collections::HashSet::new();
+    let mut index = EjectedIndex::default();
     for target in targets {
-        for entry in registry.ejections(target)? {
-            index.insert((target.to_owned(), entry.source, entry.artifact));
-        }
+        index
+            .by_target
+            .insert(target.to_owned(), registry.ejections(target)?);
     }
     Ok(index)
 }
@@ -785,6 +838,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let toml = toml::to_string(&rec).expect("serialize linked record");
@@ -865,6 +919,7 @@ artifact = "snippets"
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let toml = toml::to_string(&rec).expect("serialize aliased record");
@@ -980,6 +1035,7 @@ artifact = "snippets"
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let toml = toml::to_string(&rec).expect("serialize file-kind record");
@@ -1028,6 +1084,7 @@ artifact = "snippets"
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let toml = toml::to_string(&rec).expect("serialize dir-kind record");
@@ -1104,6 +1161,7 @@ artifact = "snippets"
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -1402,6 +1460,7 @@ artifact = "snippets"
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 

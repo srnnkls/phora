@@ -333,7 +333,7 @@ keeps counting it.
 ```scrut
 $ echo edited >> out/lint/rules.toml && phora sync --prune 2>&1 | normalize | grep -E 'orphaned|keeping'
   ! keeping proj:lint/rules.toml (no longer selected) at out/lint/rules.toml: it was modified locally
-  ! 1 orphaned record(s) — run `phora list --orphans` to inspect, `phora sync --prune` to remove
+  ! 1 orphaned record(s) left in place by this prune — run `phora list --orphans` to inspect
 ```
 
 ```scrut

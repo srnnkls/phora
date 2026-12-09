@@ -12,8 +12,8 @@ use crate::source::{
     SourcePath, SourceStore,
 };
 use crate::sync::state::{
-    ArtifactKey, ArtifactRecord, ManifestFile, NewArtifactRecord, NewHistoryRecord, RecordKind,
-    StateStore,
+    ArtifactKey, ArtifactRecord, ManifestFile, NewArtifactRecord, NewHistoryRecord, Provenance,
+    RecordKind, StateStore,
 };
 
 use super::plan::plan_target;
@@ -472,7 +472,7 @@ fn rebuild_one(args: RebuildOne<'_>) -> Result<()> {
         deploy_root: Some(deploy_root),
         layout_separator: layout.persisted_separator(),
     });
-    registry.put_artifact(&record)?;
+    put_rebuilt(registry, record)?;
     if modified {
         report.modified.push(key);
     }
@@ -518,6 +518,24 @@ fn rebuild_linked(
         deploy_root: Some(deploy_root),
         layout_separator: layout.persisted_separator(),
         link_target: link_target.map(|target| target.to_string_lossy().into_owned()),
+        provenance: Provenance::Rebuilt,
+    };
+    put_rebuilt(registry, record)
+}
+
+/// Stores a record rebuilt from disk. It keeps the deploy behind the record it replaces while
+/// that record describes the same deployment; otherwise nothing stands behind it.
+fn put_rebuilt(registry: &dyn StateStore, mut record: ArtifactRecord) -> Result<()> {
+    let deployed = registry.artifact(&record.key)?.is_some_and(|prior| {
+        prior.provenance == Provenance::Deployed
+            && prior.linked == record.linked
+            && prior.digest == record.digest
+            && prior.link_target == record.link_target
+    });
+    record.provenance = if deployed {
+        Provenance::Deployed
+    } else {
+        Provenance::Rebuilt
     };
     registry.put_artifact(&record)?;
     Ok(())

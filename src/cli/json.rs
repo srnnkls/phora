@@ -109,6 +109,7 @@ fn warning_kind(warning: &SyncWarning) -> &'static str {
         SyncWarning::UnboundSource { .. } => "unbound_source",
         SyncWarning::ReferenceMoved { .. } => "reference_moved",
         SyncWarning::OrphanedRecords { .. } => "orphaned_records",
+        SyncWarning::OrphansKeptByPrune { .. } => "orphans_kept_by_prune",
         SyncWarning::RemovalsSkippedAfterFailures => "removals_skipped_after_failures",
         SyncWarning::PruneRefused { .. } => "prune_refused",
         SyncWarning::PruneKeptDirectory { .. } => "prune_kept_directory",

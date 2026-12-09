@@ -3622,6 +3622,7 @@ mod per_binding_refinement {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
         reg.put_artifact(&rec).expect("put bare-binding record");
 

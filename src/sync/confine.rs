@@ -305,6 +305,28 @@ pub(crate) fn fold_path(path: &Path) -> PathBuf {
     path.components().map(|c| fold_key(c.as_os_str())).collect()
 }
 
+/// Folded physical paths of directory entries: ancestors resolved, the entry itself not
+/// followed. An entry whose parent does not resolve keeps its folded lexical path.
+#[derive(Default)]
+pub(super) struct EntryIdentities {
+    parents: std::collections::HashMap<PathBuf, PathBuf>,
+}
+
+impl EntryIdentities {
+    pub(super) fn of(&mut self, path: &Path) -> PathBuf {
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
+            return fold_path(&absolute);
+        };
+        self.parents
+            .entry(parent.to_path_buf())
+            .or_insert_with(|| {
+                fold_path(&normalize_physical(parent).unwrap_or_else(|_| parent.to_path_buf()))
+            })
+            .join(fold_key(name))
+    }
+}
+
 fn strip_prefix_folded(path: &Path, prefix: &Path) -> Option<PathBuf> {
     let mut tail = path.components();
     for pc in prefix.components() {

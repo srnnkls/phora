@@ -104,14 +104,7 @@ fn overlay_findings(
     let ejected = crate::sync::state::ejected_index(registry, &records)?;
     let mut findings = Vec::new();
     for record in records {
-        if !record.history
-            || record.linked
-            || ejected.contains(&(
-                record.key.target.clone(),
-                record.key.source.clone(),
-                record.key.artifact.clone(),
-            ))
-        {
+        if !record.history || record.linked || ejected.covers(&record.key) {
             continue;
         }
         let Some(target) = config.targets.get(&record.key.target) else {
@@ -155,8 +148,7 @@ fn verify_mismatches(config: &Config, registry: &dyn StateStore) -> Result<Vec<V
         if record.linked {
             continue;
         }
-        let k = &record.key;
-        if ejected.contains(&(k.target.clone(), k.source.clone(), k.artifact.clone())) {
+        if ejected.covers(&record.key) {
             continue;
         }
         let Some(target) = config.targets.get(&record.key.target) else {

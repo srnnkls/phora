@@ -55,6 +55,10 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             "{count} orphaned record(s) — run `phora list --orphans` to inspect, \
              `phora sync --prune` to remove"
         ),
+        SyncWarning::OrphansKeptByPrune { count } => format!(
+            "{count} orphaned record(s) left in place by this prune — run `phora list --orphans` \
+             to inspect"
+        ),
         SyncWarning::RemovalsSkippedAfterFailures => {
             "skipping removals because some artifacts failed to deploy".to_owned()
         }
@@ -70,11 +74,7 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             source,
             artifact,
             layout,
-        } => format!(
-            "dropping the record for orphaned {source}:{artifact} only — its on-disk path \
-             cannot be reconstructed (layout `{layout}` unrecognized or missing its separator); \
-             any file is left in place rather than deleting a guessed path"
-        ),
+        } => format_path_unknown(source, artifact, layout),
         SyncWarning::ReleasedUnderLive {
             source,
             artifact,
@@ -171,6 +171,14 @@ fn format_conflict_modified(
     out
 }
 
+fn format_path_unknown(source: &str, artifact: &str, layout: &str) -> String {
+    format!(
+        "dropping the record for {source}:{artifact} only — its on-disk path cannot be \
+         reconstructed (no recorded deploy root, or layout `{layout}` unrecognized or missing \
+         its separator); any file is left in place rather than deleting a guessed path"
+    )
+}
+
 fn format_kept_local_change(
     source: &str,
     artifact: &str,
@@ -184,6 +192,9 @@ fn format_kept_local_change(
         LocalChange::Modified { .. } => "it was modified locally",
         LocalChange::Replaced => "something phora did not deploy replaced it",
         LocalChange::Repointed => "the link now points elsewhere",
+        LocalChange::Unproven => {
+            "its record was rebuilt from disk, so nothing shows phora deployed it"
+        }
     };
     let mut out = format!(
         "keeping {source}:{artifact} ({why}) at {}: {what}",

@@ -265,6 +265,10 @@ pub enum SyncWarning {
     OrphanedRecords {
         count: usize,
     },
+    /// Orphans the run's prune covered and did not remove.
+    OrphansKeptByPrune {
+        count: usize,
+    },
     RemovalsSkippedAfterFailures,
     PruneRefused {
         path: PathBuf,

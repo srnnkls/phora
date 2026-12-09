@@ -47,6 +47,9 @@ pub(super) fn snapshot(
     Ok(Some(stamps))
 }
 
+/// The entries under `root` phora did not stage. A record with directory stamps names all it
+/// staged, so every other entry counts: a file or link it does not list, a special file, a
+/// directory it did not stamp, and whatever replaced a stamped directory.
 pub(super) fn foreign_paths(root: &Path, record: &ArtifactRecord) -> Result<BTreeSet<PathBuf>> {
     foreign_paths_with(root, record, |_| {})
 }
@@ -68,6 +71,7 @@ fn foreign_paths_with(
         }
     }
     let mut changed = BTreeSet::new();
+    let mut unstamped = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(rel) = pending.pop() {
         let path = if rel.as_os_str().is_empty() {
@@ -86,12 +90,13 @@ fn foreign_paths_with(
             return full_scan(root, &known, record.allow_symlinks);
         }
         if !meta.is_dir() {
-            if (meta.is_file() && !known.contains(rel.as_path()))
-                || (meta.is_symlink() && !record.allow_symlinks)
-            {
+            if !known.contains(rel.as_path()) || (meta.is_symlink() && !record.allow_symlinks) {
                 changed.insert(rel);
             }
             continue;
+        }
+        if !by_path.contains_key(rel.as_path()) {
+            unstamped.push(rel.clone());
         }
         let current = DirectoryStamp::new(rel.clone(), &meta);
         if by_path
@@ -112,11 +117,17 @@ fn foreign_paths_with(
                 .map_err(|e| io_error("file type", &entry.path(), &e))?;
             if kind.is_dir() {
                 pending.push(child);
-            } else if (kind.is_file() && !known.contains(child.as_path()))
+            } else if !known.contains(child.as_path())
                 || (kind.is_symlink() && !record.allow_symlinks)
             {
                 changed.insert(child);
             }
+        }
+    }
+    unstamped.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in unstamped {
+        if !changed.iter().any(|path| path.starts_with(&dir)) {
+            changed.insert(dir);
         }
     }
     Ok(changed)
@@ -134,7 +145,14 @@ fn full_scan(
         .filter(|f| !known.contains(f.path.as_path()))
         .map(|f| f.path)
         .collect();
-    if !allow_symlinks {
+    if allow_symlinks {
+        let replaces_listed_directory = |link: &PathBuf| {
+            known
+                .iter()
+                .any(|path| path.starts_with(link) && *path != link)
+        };
+        changed.extend(scan.symlinks.into_iter().filter(replaces_listed_directory));
+    } else {
         changed.extend(scan.symlinks);
     }
     Ok(changed)
@@ -287,10 +305,32 @@ mod tests {
             [PathBuf::from("nested")].into()
         );
         record.allow_symlinks = true;
-        assert!(
-            foreign_paths(root.path(), &record)
-                .expect("allowed symlink")
-                .is_empty()
+        assert_eq!(
+            foreign_paths(root.path(), &record).expect("allowed symlink"),
+            [PathBuf::from("nested")].into(),
+            "a link where a directory was staged is a change whatever it points at"
+        );
+        record.directories = None;
+        assert_eq!(
+            foreign_paths(root.path(), &record).expect("allowed symlink, no stamps"),
+            [PathBuf::from("nested")].into()
+        );
+    }
+
+    #[test]
+    fn entries_no_stamped_record_staged_are_changes() {
+        let root = tempfile::tempdir().expect("root");
+        let mut record = record(root.path(), &["nested/file"]);
+        record.allow_symlinks = true;
+        std::fs::create_dir_all(root.path().join("nested/empty/deeper")).expect("mkdir");
+        std::os::unix::fs::symlink("file", root.path().join("nested/link")).expect("symlink");
+        let socket = root.path().join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+        assert_eq!(
+            foreign_paths(root.path(), &record).expect("check"),
+            ["nested/empty/deeper", "nested/link", "socket"]
+                .map(PathBuf::from)
+                .into()
         );
     }
 

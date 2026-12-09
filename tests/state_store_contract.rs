@@ -40,6 +40,7 @@ fn record(target: &str, source: &str, artifact: &str) -> ArtifactRecord {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: phora::sync::state::Provenance::Deployed,
     }
 }
 

@@ -78,6 +78,7 @@ fn deploy_and_record(target: &Path, files: &[(&str, &[u8])]) -> ArtifactRecord {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: phora::sync::state::Provenance::Deployed,
     }
 }
 

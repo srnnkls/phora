@@ -277,6 +277,7 @@ fn record(contents: &[u8], kind: RecordKind, linked: bool) -> ArtifactRecord {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: phora::sync::state::Provenance::Deployed,
     }
 }
 
@@ -1122,6 +1123,7 @@ fn overlap_record(artifact: &str, kind: RecordKind, contents: &[u8]) -> Artifact
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: phora::sync::state::Provenance::Deployed,
     }
 }
 

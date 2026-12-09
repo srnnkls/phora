@@ -213,6 +213,7 @@ fn linked_flat_record(target: &str, source: &str, artifact: &str) -> ArtifactRec
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 
@@ -3669,6 +3670,7 @@ fn seed_orphan(
         deploy_root: Some(td.target_path().to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     reg.put_artifact(&record).expect("seed orphan record");
     dst
@@ -3968,13 +3970,14 @@ fn seed_orphan_record(reg: &FileStateStore, deploy_root: &Path, source: &str, ar
         deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     reg.put_artifact(&record)
         .expect("seed overlapping orphan record");
 }
 
 #[test]
-fn prune_keeps_record_when_orphan_path_overlaps_a_live_dest() {
+fn prune_releases_a_record_whose_path_a_recorded_live_artifact_holds() {
     let fx = build_sync_fixture();
     let td = TargetDir::new();
     let cfg =
@@ -4010,9 +4013,15 @@ fn prune_keeps_record_when_orphan_path_overlaps_a_live_dest() {
         fx.registry
             .artifact(&artifact_key("dest", "gone-src", "editor"))
             .expect("get overlapping orphan record")
+            .is_none(),
+        "the live artifact's own record tracks the files, so the retiring record is released"
+    );
+    assert!(
+        fx.registry
+            .artifact(&artifact_key("dest", "editor-src", "editor"))
+            .expect("get live record")
             .is_some(),
-        "when prune skips the physical delete because the orphan overlaps a live dest, the file \
-         stays on disk and its record MUST be kept so the file remains tracked"
+        "the live record stays"
     );
 }
 
@@ -6231,6 +6240,7 @@ fn sync_runs_recovery_sweep_finishing_a_swapped_but_unrecorded_artifact() {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
 
     let staging_base = td.parent_path.join(".phora-stage");
@@ -6368,6 +6378,7 @@ fn sync_runs_recovery_before_phase1_even_when_resolve_fails() {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
 
     let staging_base = td.parent_path.join(".phora-stage");
@@ -6463,6 +6474,7 @@ fn seed_managed_artifact(
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     reg.put_artifact(&record).expect("seed managed record");
     dst
@@ -6605,6 +6617,7 @@ fn eject_turns_history_overlay_into_a_standalone_clone_before_persisting_ejectio
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         })
         .expect("persist history record");
 
@@ -6928,6 +6941,7 @@ fn seed_verifiable_artifact(
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     reg.put_artifact(&record).expect("seed verifiable record");
     dst
@@ -7620,6 +7634,7 @@ fn verify_skips_linked_record_even_with_stray_manifest_file() {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     fx.registry
         .put_artifact(&stray)
@@ -7678,6 +7693,7 @@ fn verify_skips_linked_record_over_edited_symlink_target() {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     fx.registry
         .put_artifact(&linked)
@@ -7801,6 +7817,7 @@ fn prune_removes_stale_linked_symlink_without_following_it() {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         })
         .expect("seed the orphaned linked record");
 
@@ -7896,6 +7913,7 @@ fn prune_drops_a_stale_dir_record_once_the_plan_flips_leaf_granular() {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         })
         .expect("seed the stale dir-granular record");
 
@@ -7987,6 +8005,7 @@ fn leaf_record(target: &str, identity: &str, key: &str) -> ArtifactRecord {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 
@@ -8335,6 +8354,7 @@ fn prune_keeps_a_foreign_orphan_dir_that_ancestors_a_live_leaf_of_another_bindin
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         })
         .expect("seed foreign orphan dir record");
 
@@ -8398,6 +8418,7 @@ fn prune_keeps_a_foreign_orphan_leaf_nested_under_a_live_collapsed_dir_of_anothe
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         })
         .expect("seed foreign orphan leaf record");
 
@@ -11124,6 +11145,7 @@ fn preview_writes_nothing_to_the_registry_or_the_target() {
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     fx.registry
         .put_artifact(&seeded)
@@ -14080,6 +14102,7 @@ fn seed_recorded_artifact_at(
         deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     reg.put_artifact(&record).expect("seed recorded artifact");
 }
@@ -14952,6 +14975,7 @@ fn crashed_recovery_record(key: ArtifactKey, deploy_root: &Path, commit: &str) -
         deploy_root: Some(deploy_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 

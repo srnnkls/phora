@@ -126,6 +126,39 @@ impl Project {
         found
     }
 
+    /// Loses every record, then has `rebuild-registry` write them again from disk.
+    fn rebuild_records(&self) {
+        for record in self.record_files() {
+            fs::remove_file(record).expect("lose record");
+        }
+        self.run(&["rebuild-registry"]);
+    }
+
+    fn eject(&self, artifact: &str) {
+        self.run(&["eject", artifact, "--source", "s", "--target", "t"]);
+    }
+
+    /// The artifacts target `t` holds ejection entries for.
+    fn ejected(&self) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut pending = vec![self.root.join("state")];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.file_name().is_some_and(|name| name == "meta.toml") {
+                    let meta: toml::Table = read(&path).parse().expect("target meta");
+                    let entries = meta.get("ejected").and_then(toml::Value::as_array);
+                    for entry in entries.into_iter().flatten() {
+                        found.insert(entry["artifact"].as_str().expect("artifact").to_owned());
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// Rewrites every record as one written before records carried `field`.
     fn strip_field(&self, field: &str) {
         let assignment = format!("{field} = ");
@@ -647,4 +680,543 @@ fn a_file_dropped_upstream_stays_when_its_record_has_no_deploy_root() {
 
     assert_eq!(read(&project.out("b.md")), "b\n");
     assert_eq!(project.record_files().len(), 1);
+}
+
+fn warnings(records: &[Value], kind: &str) -> Vec<String> {
+    records
+        .iter()
+        .filter(|record| record["type"] == "warning" && record["kind"] == kind)
+        .map(|record| record["message"].as_str().expect("message").to_owned())
+        .collect()
+}
+
+#[test]
+fn forgetting_a_record_without_a_deploy_root_is_not_reported_as_a_removal() {
+    let project = Project::new(&[("a.md", "a\n"), ("docs/c.md", "c\n")]);
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.strip_field("deploy_root");
+    project.configure("", &format!("{TARGET}sources = []\n"));
+
+    let records = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&records, "removed"), names(&[]));
+    assert_eq!(warnings(&records, "orphan_record_path_unknown").len(), 2);
+    assert!(warnings(&records, "orphaned_records").is_empty());
+}
+
+#[test]
+fn a_prune_after_a_shape_change_reports_no_removal_for_files_that_stay() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+
+    let split = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&split, "removed"), names(&[]));
+    assert_eq!(warnings(&split, "released_under_live").len(), 1);
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "k\n");
+
+    project.bind("", "");
+    project.sync(&[]);
+
+    let collapsed = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&collapsed, "removed"), names(&[]));
+    assert_eq!(warnings(&collapsed, "released_under_live").len(), 3);
+    assert!(warnings(&collapsed, "prune_kept_directory").is_empty());
+    assert_eq!(read(&project.out("skills/other/x.md")), "x\n");
+    assert!(warnings(&project.sync(&[]), "orphaned_records").is_empty());
+}
+
+#[test]
+fn a_prune_that_keeps_an_edited_orphan_does_not_advise_another_prune() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.configure("", &format!("{TARGET}sources = []\n"));
+    fs::write(project.out("a.md"), "mine\n").expect("local edit");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["tool"]));
+    assert!(warnings(&pruned, "orphaned_records").is_empty());
+    assert_eq!(warnings(&pruned, "orphans_kept_by_prune").len(), 1);
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+
+    let plain = project.sync(&[]);
+
+    assert_eq!(warnings(&plain, "orphaned_records").len(), 1);
+    assert!(warnings(&plain, "orphans_kept_by_prune").is_empty());
+}
+
+#[test]
+fn a_directory_a_kept_record_still_lists_is_not_reported_as_unmanaged() {
+    let project = Project::skills();
+    project.bind(
+        "",
+        &format!("{PER_LEAF}take = [\"skills/keep/SKILL.md\"]\n"),
+    );
+    project.sync(&[]);
+    project.bind("", "");
+    project.sync(&[]);
+    project.configure("", &format!("{TARGET}sources = []\n"));
+    fs::write(project.out("skills/keep/notes.md"), "mine\n").expect("local edit");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(
+        applied(&pruned, "removed"),
+        names(&["skills/keep/SKILL.md"])
+    );
+    assert_eq!(conflicts(&pruned), names(&["skills"]));
+    assert!(warnings(&pruned, "prune_kept_directory").is_empty());
+    assert_eq!(read(&project.out("skills/keep/notes.md")), "mine\n");
+}
+
+#[test]
+fn an_ejection_ends_when_its_record_is_forgotten() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.eject("a.md");
+    fs::write(project.out("a.md"), "mine\n").expect("local edit");
+    project.configure("", &format!("{TARGET}sources = []\n"));
+
+    project.sync(&["--prune"]);
+
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+    assert_eq!(project.ejected(), names(&[]));
+
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+
+    let rebound = project.sync(&[]);
+
+    assert_eq!(conflicts(&rebound), names(&["a.md"]));
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+}
+
+#[test]
+fn an_ejection_outlives_its_record_while_the_artifact_is_still_bound() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    project.eject("skills");
+    fs::write(project.out("skills/keep/SKILL.md"), "mine\n").expect("local edit");
+    project.bind("", PER_LEAF);
+
+    project.sync(&["--prune"]);
+
+    assert!(project.record_files().is_empty());
+    assert_eq!(project.ejected(), names(&["skills"]));
+
+    project.sync(&["--force"]);
+
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "mine\n");
+}
+
+#[test]
+fn an_ejected_leaf_keeps_its_file_when_the_directory_record_above_is_pruned() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    project.eject("skills/keep/SKILL.md");
+    project.configure("", &format!("{TARGET}sources = []\n"));
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "k\n");
+    assert!(!applied(&pruned, "removed").contains("skills"));
+    assert_eq!(project.ejected(), names(&[]));
+}
+
+#[test]
+fn an_edited_file_under_a_renamed_target_is_a_modified_conflict() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    fs::write(project.out("a.md"), "mine\n").expect("local edit");
+    project.configure("", "[targets.t2]\npath = \"out\"\nsources = [\"s\"]\n");
+
+    let renamed = project.sync(&[]);
+
+    assert_eq!(conflicts(&renamed), names(&["a.md"]));
+    assert_eq!(warnings(&renamed, "conflict_modified").len(), 1);
+    assert!(warnings(&renamed, "conflict_foreign").is_empty());
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md"]));
+    assert_eq!(warnings(&pruned, "orphans_kept_by_prune").len(), 1);
+    assert_eq!(read(&project.out("a.md")), "mine\n");
+
+    let forced = project.sync(&["--force"]);
+
+    assert_eq!(applied(&forced, "overwritten"), names(&["a.md"]));
+    assert_eq!(read(&project.out("a.md")), "a\n");
+    assert_eq!(project.record_files().len(), 2);
+    assert!(warnings(&project.sync(&[]), "orphaned_records").is_empty());
+}
+
+#[test]
+fn a_target_renamed_onto_a_symlink_to_its_old_path_takes_over_the_deployment() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    symlink("out", project.root.join("alias")).expect("alias of the target path");
+    project.configure("", "[targets.t2]\npath = \"alias\"\nsources = [\"s\"]\n");
+
+    let renamed = project.sync(&[]);
+
+    assert_eq!(conflicts(&renamed), names(&[]));
+    assert_eq!(applied(&renamed, "updated"), names(&["a.md", "tool"]));
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&[]));
+    assert_eq!(read(&project.out("a.md")), "a\n");
+    assert_eq!(read(&project.out("tool/f.txt")), "f\n");
+    assert_eq!(project.record_files().len(), 2);
+}
+
+#[test]
+fn a_rebuilt_record_does_not_authorise_a_removal() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.rebuild_records();
+    project.configure("", &format!("{TARGET}sources = []\n"));
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md", "tool"]));
+    assert_eq!(read(&project.out("a.md")), "a\n");
+    assert_eq!(read(&project.out("tool/f.txt")), "f\n");
+
+    let forced = project.sync(&["--prune", "--force"]);
+
+    assert_eq!(applied(&forced, "removed"), names(&["a.md", "tool"]));
+    assert!(!project.out("a.md").exists());
+}
+
+#[test]
+fn a_deploy_over_a_rebuilt_record_restores_its_authority() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.rebuild_records();
+    fs::write(project.source.join("a.md"), "a2\n").expect("upstream edit");
+    run_git(&project.source, &["commit", "--quiet", "-am", "edit a"]);
+    project.run(&["update"]);
+    project.configure("", &format!("{TARGET}sources = []\n"));
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["a.md", "tool"]));
+    assert_eq!(conflicts(&pruned), names(&[]));
+}
+
+#[test]
+fn a_rebuilt_link_record_does_not_authorise_replacing_the_link() {
+    let project = Project::tool();
+    project.configure(LINK, &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    let mine = project.outside("mine.md");
+    fs::write(&mine, "mine\n").expect("user file");
+    relink(&project.out("a.md"), &mine);
+    project.rebuild_records();
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["a.md"]));
+    assert_eq!(fs::read_link(project.out("a.md")).expect("link"), mine);
+}
+
+fn commit_upstream(project: &Project, path: &str, body: &str) {
+    fs::write(project.source.join(path), body).expect("upstream edit");
+    run_git(&project.source, &["add", "-A"]);
+    run_git(&project.source, &["commit", "--quiet", "-m", "upstream"]);
+}
+
+fn unbind(project: &Project, source_extra: &str) {
+    project.configure(source_extra, &format!("{TARGET}sources = []\n"));
+}
+
+/// Rewrites `path` the way an edit inside the second it was staged in looks to a stat.
+fn rewrite_keeping_mtime(path: &Path, body: &str) {
+    let staged = fs::metadata(path).expect("deployed file");
+    let mtime = filetime::FileTime::from_last_modification_time(&staged);
+    fs::write(path, body).expect("local edit");
+    filetime::set_file_mtime(path, mtime).expect("restore mtime");
+}
+
+#[test]
+fn entries_no_record_lists_survive_an_update_of_a_copied_directory() {
+    let project = Project::skills();
+    project.bind("allow_symlinks = true\n", "");
+    project.sync(&[]);
+    fs::create_dir(project.out("skills/mine")).expect("user directory");
+    symlink(project.outside("elsewhere"), project.out("skills/link")).expect("user link");
+    commit_upstream(&project, "skills/other/x.md", "x2\n");
+    project.run(&["update"]);
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["skills"]));
+    assert!(is_real_directory(&project.out("skills/mine")));
+    assert!(is_symlink(&project.out("skills/link")));
+    assert_eq!(read(&project.out("skills/other/x.md")), "x\n");
+}
+
+#[test]
+fn an_edit_of_equal_length_and_mtime_survives_an_update_and_a_prune() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    rewrite_keeping_mtime(&project.out("a.md"), "b\n");
+    rewrite_keeping_mtime(&project.out("tool/f.txt"), "g\n");
+    commit_upstream(&project, "a.md", "a2\n");
+    project.run(&["update"]);
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["a.md", "tool"]));
+    assert_eq!(read(&project.out("a.md")), "b\n");
+
+    unbind(&project, "");
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md", "tool"]));
+    assert_eq!(read(&project.out("a.md")), "b\n");
+    assert_eq!(read(&project.out("tool/f.txt")), "g\n");
+}
+
+#[test]
+fn a_dangling_link_in_a_retired_file_s_place_survives_a_prune() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    fs::remove_file(project.out("a.md")).expect("remove file");
+    symlink(project.outside("nowhere"), project.out("a.md")).expect("user link");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md"]));
+    assert_eq!(applied(&pruned, "removed"), names(&["tool"]));
+    assert!(is_symlink(&project.out("a.md")));
+}
+
+#[test]
+fn a_repointed_link_recorded_without_its_target_survives_a_prune() {
+    let project = Project::tool();
+    project.configure(LINK, &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.strip_field("link_target");
+    let mine = project.outside("mine.md");
+    fs::write(&mine, "mine\n").expect("user file");
+    relink(&project.out("a.md"), &mine);
+    unbind(&project, LINK);
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md"]));
+    assert_eq!(applied(&pruned, "removed"), names(&["tool"]));
+    assert_eq!(fs::read_link(project.out("a.md")).expect("link"), mine);
+}
+
+#[test]
+fn a_repointed_link_recorded_without_its_target_survives_the_switch_to_copy() {
+    let project = Project::tool();
+    project.configure(LINK, &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.strip_field("link_target");
+    let elsewhere = project.outside("elsewhere");
+    fs::create_dir(&elsewhere).expect("user directory");
+    relink(&project.out("tool"), &elsewhere);
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["tool"]));
+    assert_eq!(fs::read_link(project.out("tool")).expect("link"), elsewhere);
+    assert!(
+        is_regular_file(&project.out("a.md")),
+        "the untouched link becomes a copy"
+    );
+}
+
+#[test]
+fn a_link_in_a_copied_subdirectory_s_place_survives_a_prune() {
+    let allow = "allow_symlinks = true\n";
+    let project = Project::skills();
+    project.bind(allow, "");
+    project.sync(&[]);
+    let moved = project.outside("moved");
+    fs::rename(project.out("skills/keep"), &moved).expect("move subdirectory");
+    symlink(&moved, project.out("skills/keep")).expect("link in its place");
+    unbind(&project, allow);
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["skills"]));
+    assert_eq!(read(&project.out("skills/other/x.md")), "x\n");
+
+    let forced = project.sync(&["--prune", "--force"]);
+
+    assert_eq!(applied(&forced, "removed"), names(&["skills"]));
+    assert!(is_symlink(&project.out("skills/keep")));
+    assert_eq!(read(&moved.join("SKILL.md")), "k\n");
+    assert!(!project.out("skills/other").exists());
+    assert_eq!(warnings(&forced, "prune_kept_directory").len(), 1);
+}
+
+#[test]
+fn a_prune_removes_what_a_copied_directory_listed_and_keeps_the_rest() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    fs::write(project.out("skills/keep/mine.md"), "mine\n").expect("user file");
+    fs::create_dir(project.out("skills/empty")).expect("user directory");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["skills"]));
+    assert_eq!(conflicts(&pruned), names(&[]));
+    assert_eq!(read(&project.out("skills/keep/mine.md")), "mine\n");
+    assert!(is_real_directory(&project.out("skills/empty")));
+    assert!(!project.out("skills/keep/SKILL.md").exists());
+    assert!(!project.out("skills/other").exists());
+    assert_eq!(warnings(&pruned, "prune_kept_directory").len(), 1);
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_prune_removes_a_copied_directory_the_user_took_a_file_from() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    fs::remove_file(project.out("skills/other/x.md")).expect("user removal");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["skills"]));
+    assert_eq!(conflicts(&pruned), names(&[]));
+    assert!(!project.out("skills").exists());
+}
+
+#[test]
+fn a_file_the_user_already_removed_is_not_reported_as_removed() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    fs::remove_file(project.out("a.md")).expect("user removal");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["tool"]));
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_directory_in_a_retired_file_s_place_survives_a_forced_prune() {
+    let project = Project::tool();
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    fs::remove_file(project.out("a.md")).expect("remove file");
+    fs::create_dir(project.out("a.md")).expect("user directory");
+    fs::write(project.out("a.md/mine.md"), "mine\n").expect("user file");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["a.md"]));
+
+    let forced = project.sync(&["--prune", "--force"]);
+
+    assert_eq!(read(&project.out("a.md/mine.md")), "mine\n");
+    assert_eq!(applied(&forced, "removed"), names(&[]));
+    assert_eq!(warnings(&forced, "prune_kept_directory").len(), 1);
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_retired_directory_gives_up_its_files_around_another_source_s_leaf() {
+    let project = Project::skills();
+    let other = project.outside("other");
+    fs::create_dir_all(other.join("skills/y")).expect("second source");
+    fs::write(other.join("skills/y/g.md"), "g\n").expect("second source file");
+    run_git(&other, &["init", "-b", "main", "--template="]);
+    run_git(&other, &["add", "-A"]);
+    run_git(&other, &["commit", "-m", "fixture"]);
+    let sources = format!(
+        "version = 1\n\n[sources.s]\npath = \"{}\"\nbranch = \"main\"\n\n\
+         [sources.s2]\npath = \"{}\"\nbranch = \"main\"\n\n{TARGET}",
+        project.source.display(),
+        other.display()
+    );
+    let config = project.root.join("phora.toml");
+    fs::write(&config, format!("{sources}sources = [\"s\"]\n")).expect("config");
+    project.sync(&[]);
+    fs::write(
+        &config,
+        format!("{sources}\n[targets.t.sources.s2]\n{PER_LEAF}"),
+    )
+    .expect("config");
+    project.sync(&[]);
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&["skills"]));
+    assert_eq!(read(&project.out("skills/y/g.md")), "g\n");
+    assert!(!project.out("skills/keep").exists());
+    assert!(!project.out("skills/other").exists());
+    assert!(warnings(&pruned, "orphans_kept_by_prune").is_empty());
+}
+
+#[test]
+fn retiring_leaves_stay_recorded_under_a_directory_that_did_not_deploy() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    fs::write(project.out("skills/other/x.md"), "mine\n").expect("local edit");
+    project.bind("", "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["skills"]));
+    assert!(warnings(&pruned, "released_under_live").is_empty());
+    assert_eq!(project.record_files().len(), 3);
+
+    let again = project.sync(&[]);
+
+    assert_eq!(conflicts(&again), names(&["skills"]));
+    assert_eq!(read(&project.out("skills/other/x.md")), "mine\n");
+}
+
+#[test]
+fn a_rebuilt_record_does_not_authorise_a_removal_beside_a_live_leaf() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    project.rebuild_records();
+    project.bind(
+        "",
+        &format!("{PER_LEAF}take = [\"skills/keep/SKILL.md\"]\n"),
+    );
+    project.sync(&[]);
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(read(&project.out("skills/other/x.md")), "x\n");
+    assert_eq!(read(&project.out("skills/keep/notes.md")), "n\n");
+    assert_eq!(applied(&pruned, "removed"), names(&[]));
 }

@@ -445,6 +445,7 @@ fn record(
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 
@@ -2078,6 +2079,7 @@ fn record_for(
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 
@@ -2484,6 +2486,7 @@ fn mapped_record(
         deploy_root: None,
         layout_separator: None,
         link_target: None,
+        provenance: crate::sync::state::Provenance::Deployed,
     }
 }
 
