@@ -1,6 +1,6 @@
 # Ownership and removal study
 
-Status: O1–O5 decided 2026-12-09 (take) and implemented, pinned by `tests/ownership_proof.rs`. O6–O21 await decisions. Follows `docs/data-model-study.md`, decision D3.
+Status: O1–O12 and O14 decided 2026-12-09 as recommended and implemented, pinned by `tests/ownership_proof.rs`. O13 is implemented for adoption only. O15 and O17 are declined as recommended. O16 and O18–O21 await decisions. Follows `docs/data-model-study.md`, decision D3.
 
 ## Summary
 
@@ -198,17 +198,24 @@ F8, provenance (L11). An optional field on rebuilt records. A rebuilt row author
 
 F9, messages. `removed` printed for a forgotten record, `kept directory … does not manage` about managed files, and prune advice printed by `--prune` each follow the rule that fired. Three removal rules return the same result today, so `removed` cannot be told apart at one site.
 
-F1–F5 as implemented differ from the text above in five places:
+F1–F9 as implemented differ from the text above in these places:
 
 - F1, rows without `link_target` under a link source: a link that reaches the desired place in another spelling counts as deployed. Under a copy source any symlink does.
 - F1, a linked record whose path lies below a directory link phora recorded: the link above decides. Unchanged, the artifact is redeployed in its place; changed, it is a conflict.
 - F2: an ejected history record stays a removal candidate, so `--prune` still forgets it.
 - F3: the removed link's record is forgotten with it. A link that no longer reads as recorded is removed only by an overwrite.
 - F4: a listed entry that is gone is not a change. History siblings and siblings without a reconstructible path prove nothing, and the destination is redeployed as before.
+- F6: adoption compares the physical identity; the overlap tests stay lexical. With overlap by identity a case-only rename upstream ends as a file without a record on a case-insensitive volume, which is the first open question below.
+- F7: entries are dropped after every removal of the run is judged, so one entry releases every record it nests with. An entry without a record is untouched.
+- F8: the field is `provenance = "rebuilt"`. A rebuild that finds a deployed record describing the same deployment keeps it as deployed, so only a record written where none stood, or over a different one, is marked. Removal needs confirmation for a rebuilt copy only: removing a rebuilt link deletes a symlink that reads its recorded target and no content, and a link source keeps mirroring its offer after a rebuild. A rebuilt link record whose link still reaches the desired place is re-linked without confirmation. A rebuilt record whose path is gone, or held by a live artifact, is forgotten without confirmation.
+- F9: `removed` is reported for a deletion only. A record forgotten under a live artifact is reported as `released_under_live`, also under `--prune`; an unlocated record as `orphan_record_path_unknown`, with or without a deploy root. `kept directory` is not printed for a directory inside a recorded artifact. A prune reports the orphans it covered and left as `orphans_kept_by_prune`, without advising `--prune`.
+- O14: of several records at one destination, an unchanged one is taken before an edited one.
 
 ### One lookup
 
 One module answers "which records are at, above or below this path", keyed by physical identity and built from one registry read. Adoption's scan, the overlap tests and the post-apply record check call it. Rules and outcomes stay, with F6 as its one outcome change; the sibling-shape lookup keeps its name test for rows without a path. No byte changes and no `StateStore` method is added.
+
+Implemented for adoption: `RecordedPlaces` in `observe.rs` reads the registry once and answers "which records are at this path" by physical identity. The overlap tests and the post-apply record check still read and compare on their own; moving them waits on the F6 open question and on the `lstat` measurement.
 
 ### Three decisions left open
 
@@ -231,7 +238,7 @@ Release through the lookup: it crosses sources, moves four readers' inputs and n
 
 ## Gains
 
-Read from the rules. F1–F5 are implemented; F6–F9 and the lookup are not.
+Read from the rules. F1–F9 and O14 are implemented; the lookup serves adoption only.
 
 | | Ownership rules | Path equalities | Losses without `--force` | Stale records | Asymmetric linked states | Matchers / end states | Full reads |
 |---|---|---|---|---|---|---|---|
@@ -249,7 +256,7 @@ Read from the rules. F1–F5 are implemented; F6–F9 and the lookup are not.
 - Tests to inspect, by name pattern in `src/sync/tests.rs`: link 72, prune and orphan 50, eject 31, rename and move 26, collapse and flip 15, history 13, rebuild 12, adopt 10. F1 rewrites tests that assert the record-only short-circuit (`inspect.rs:989-1033`, `:1436-1454`).
 - Order: commit the pending `prune.rs` change; pin the executed rows as tests; F1, F2, F5 in any order; F3 and F4 share the shape-change path; F6 with the lookup; F7 in three steps; F8 after the format decision; each message after the fix it reports. One outcome change per step.
 - Left as they are: drop classification, history retirement's own root delete, the orphan report (K5), confinement, the root swap.
-- The fixes leave three executed defects open: K3, K4 and the `--force` deletion of unmanaged files.
+- The fixes leave two executed defects open: K3 and the `--force` deletion of unmanaged files. K4 is closed by O14.
 
 ## Positioning
 
@@ -266,7 +273,7 @@ Two constraints bound this result and were not scored: per-leaf deploy in place 
 
 ## Decisions
 
-Independent of any design choice. O1–O5 are decided: take.
+Independent of any design choice. O1–O8 are decided: take.
 
 | # | Decision | Goals | Recommendation | Rejected |
 |---|---|---|---|---|
@@ -279,7 +286,7 @@ Independent of any design choice. O1–O5 are decided: take.
 | O7 | Does INV-4 admit optional fields omitted when empty? | G5 | yes; `deploy_root`, `layout_separator` and `link_target` are the precedent, and no golden changes | a reading that leaves L11 inexpressible |
 | O8 | F8, provenance on rebuilt records | G2 | with O7 | content equality as proof of authorship |
 
-Fixes that are a choice:
+Fixes that are a choice. O9–O12 are decided as recommended:
 
 | # | Decision | Goals | Recommendation | Rejected |
 |---|---|---|---|---|
@@ -288,7 +295,7 @@ Fixes that are a choice:
 | O11 | Eject at a removal prompt | G4 | as today | an entry for an artifact no longer desired |
 | O12 | Messages | G5 | one listed change per message, after the fix it reports | one sweeping change |
 
-Structure:
+Structure. O14 is decided: take. O13 is taken for adoption. O15 and O17 are declined:
 
 | # | Decision | Goals | Recommendation | Rejected |
 |---|---|---|---|---|
