@@ -70,6 +70,9 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             "kept directory {}: it still holds files phora does not manage",
             path.display()
         ),
+        SyncWarning::PruneLeftDirectory { path, reason } => {
+            format!("left the emptied directory {}: {reason}", path.display())
+        }
         SyncWarning::OrphanRecordPathUnknown {
             source,
             artifact,
@@ -80,11 +83,7 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             artifact,
             path,
             reason,
-        } => format!(
-            "unrecorded {source}:{artifact} ({}) but kept {} (a live artifact sits there)",
-            reason.describe(),
-            path.display()
-        ),
+        } => format_released_under_live(source, artifact, path, *reason),
         SyncWarning::KeptLocalChange {
             source,
             artifact,
@@ -176,6 +175,19 @@ fn format_path_unknown(source: &str, artifact: &str, layout: &str) -> String {
         "dropping the record for {source}:{artifact} only — its on-disk path cannot be \
          reconstructed (no recorded deploy root, or layout `{layout}` unrecognized or missing \
          its separator); any file is left in place rather than deleting a guessed path"
+    )
+}
+
+fn format_released_under_live(
+    source: &str,
+    artifact: &str,
+    path: &std::path::Path,
+    reason: crate::sync::RemovalReason,
+) -> String {
+    format!(
+        "unrecorded {source}:{artifact} ({}) but kept {} (a live artifact sits there)",
+        reason.describe(),
+        path.display()
     )
 }
 

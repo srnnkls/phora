@@ -113,6 +113,7 @@ fn warning_kind(warning: &SyncWarning) -> &'static str {
         SyncWarning::RemovalsSkippedAfterFailures => "removals_skipped_after_failures",
         SyncWarning::PruneRefused { .. } => "prune_refused",
         SyncWarning::PruneKeptDirectory { .. } => "prune_kept_directory",
+        SyncWarning::PruneLeftDirectory { .. } => "prune_left_directory",
         SyncWarning::OrphanRecordPathUnknown { .. } => "orphan_record_path_unknown",
         SyncWarning::ReleasedUnderLive { .. } => "released_under_live",
         SyncWarning::KeptLocalChange { .. } => "kept_local_change",

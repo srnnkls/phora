@@ -524,6 +524,8 @@ where
 #[derive(Default)]
 pub(super) struct LiveArtifacts {
     keys: BTreeMap<PathBuf, Vec<ArtifactKey>>,
+    /// Whether every artifact at a destination has a record, once a removal pass asked.
+    recorded: std::cell::RefCell<BTreeMap<PathBuf, bool>>,
 }
 
 impl LiveArtifacts {
@@ -547,18 +549,20 @@ impl LiveArtifacts {
         live
     }
 
-    /// The keys of the artifacts whose destination is `path`, lies above it or lies below it.
-    fn nesting_with<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = &'a ArtifactKey> {
+    /// The destinations that are `path`, lie above it or lie below it, each with its keys.
+    fn nesting_with<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<ArtifactKey>)> {
         let above = path
             .ancestors()
             .skip(1)
-            .filter_map(|ancestor| self.keys.get(ancestor));
+            .filter_map(|ancestor| self.keys.get_key_value(ancestor));
         let at_or_below = self
             .keys
             .range::<Path, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
-            .take_while(move |(destination, _)| destination.starts_with(path))
-            .map(|(_, keys)| keys);
-        above.chain(at_or_below).flatten()
+            .take_while(move |(destination, _)| destination.starts_with(path));
+        above.chain(at_or_below)
     }
 
     fn nests_with(&self, path: &Path) -> bool {
@@ -567,10 +571,24 @@ impl LiveArtifacts {
 
     /// Whether every live artifact nesting with `path` has a record. One that was skipped as a
     /// conflict, or is ejected, has none, and the retiring record is then the only one that
-    /// names the files below it.
+    /// names the files below it. A removal pass forgets retiring records only, so the answer
+    /// for a destination holds for the whole pass.
     fn records_all_at(&self, path: &Path, registry: &dyn StateStore) -> Result<bool> {
-        for key in self.nesting_with(path) {
-            if registry.artifact(key)?.is_none() {
+        for (destination, keys) in self.nesting_with(path) {
+            let known = self.recorded.borrow().get(destination).copied();
+            let recorded = if let Some(recorded) = known {
+                recorded
+            } else {
+                let mut recorded = true;
+                for key in keys {
+                    recorded &= registry.artifact(key)?.is_some();
+                }
+                self.recorded
+                    .borrow_mut()
+                    .insert(destination.clone(), recorded);
+                recorded
+            };
+            if !recorded {
                 return Ok(false);
             }
         }
@@ -815,8 +833,8 @@ where
     if !configured && registry.artifact(&record.key)?.is_none() {
         return Ok(Removal::Kept);
     }
-    if !record.linked && !record.history {
-        return remove_listed_leaves(record, &path, confirmed, config, registry, pass);
+    if !record.linked {
+        return remove_listed_leaves(record, &path, confirmed, ctx, pass);
     }
     if configured && overlaps_any_live_dest(&path, live_paths, target) {
         if path.exists()
@@ -892,7 +910,14 @@ fn recorded_root(record: &ArtifactRecord, root: &Path) -> Result<RecordedRoot> {
             Ok(RecordedRoot::Directory)
         }
         Ok(_) => Ok(RecordedRoot::Entry),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RecordedRoot::Absent),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(RecordedRoot::Absent)
+        }
         Err(error) => Err(Error::Sync(format!(
             "inspect recorded root {}: {error}",
             root.display()
@@ -1003,18 +1028,37 @@ pub(super) fn retiring_copy_change(
     }
 }
 
+/// Every directory of a history checkout. Git leaves an empty one per submodule that no manifest
+/// entry and no stamp names, so the sweep is offered them all and removes the empty ones.
+fn checkout_directories(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut directories = Vec::new();
+    for entry in walkdir::WalkDir::new(root).min_depth(1) {
+        let entry =
+            entry.map_err(|error| Error::Sync(format!("walk {}: {error}", root.display())))?;
+        if entry.file_type().is_dir() {
+            directories.push(entry.into_path());
+        }
+    }
+    Ok(directories)
+}
+
 /// Removes what a copy record lists and nothing else: an entry that still matches goes, one that
 /// differs goes once the removal was `confirmed`, and a directory in an entry's place stays. The
 /// record stays whole while an entry changed unasked, or while one lies under a live artifact
-/// that has no record to answer for it.
-fn remove_listed_leaves(
+/// that has no record to answer for it. A history deployment loses its Git metadata with its
+/// record.
+fn remove_listed_leaves<R>(
     record: &ArtifactRecord,
     root: &Path,
     confirmed: bool,
-    config: &Config,
-    registry: &dyn StateStore,
+    ctx: &DeployAll<'_, R>,
     pass: &mut RemovalPass,
-) -> Result<Removal> {
+) -> Result<Removal>
+where
+    R: StateStore,
+{
+    let config = ctx.config;
+    let registry: &dyn StateStore = ctx.registry;
     let mut named: BTreeSet<PathBuf> = BTreeSet::new();
     let leaves = match recorded_root(record, root)? {
         RecordedRoot::Absent => Vec::new(),
@@ -1083,10 +1127,20 @@ fn remove_listed_leaves(
     for stamp in record.directories.iter().flatten() {
         named.insert(root.join(&stamp.path).components().collect());
     }
-    pass.emptied.keep_or_sweep(config, record, named);
+    if record.history && named.contains(root) {
+        named.extend(checkout_directories(root)?);
+    }
+    let mut reachable = Vec::with_capacity(named.len());
+    for dir in named {
+        if dir == root || !has_symlink_ancestor(root, &dir)? {
+            reachable.push(dir);
+        }
+    }
+    pass.emptied.keep_or_sweep(config, record, reachable);
     if !answered {
         return Ok(Removal::Kept);
     }
+    super::detach_history_overlay(record, root, ctx.backend)?;
     registry.remove_artifact(&record.key)?;
     Ok(if deleted {
         Removal::Deleted
@@ -1321,15 +1375,25 @@ impl EmptiedDirectories {
                 kept.push(dir);
                 continue;
             }
+            let left = |error: std::io::Error| SyncWarning::PruneLeftDirectory {
+                path: dir.clone(),
+                reason: error.to_string(),
+            };
             match std::fs::symlink_metadata(&dir) {
                 Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
                 Err(error) => {
-                    return Err(Error::Sync(format!(
-                        "inspect emptied directory {}: {error}",
-                        dir.display()
-                    )));
+                    events.push_warning(left(error));
+                    kept.push(dir);
+                    continue;
                 }
             }
             match std::fs::remove_dir(&dir) {
@@ -1343,10 +1407,8 @@ impl EmptiedDirectories {
                     kept.push(dir);
                 }
                 Err(error) => {
-                    return Err(Error::Sync(format!(
-                        "remove emptied directory {}: {error}",
-                        dir.display()
-                    )));
+                    events.push_warning(left(error));
+                    kept.push(dir);
                 }
             }
         }

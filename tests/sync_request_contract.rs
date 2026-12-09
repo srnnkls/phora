@@ -1136,7 +1136,7 @@ fn public_sync_tree_escape_hatches(path: &Path) -> Vec<String> {
         .collect()
 }
 
-const ALLOWED_SYNC_WARNING_SHAPES: [&str; 21] = [
+const ALLOWED_SYNC_WARNING_SHAPES: [&str; 22] = [
     "Projection(ProjectionWarning)",
     "MalformedTransitiveHooks{target:String,detail:String}",
     "LinkPathNotPortable{source:String,path:PathBuf}",
@@ -1147,6 +1147,7 @@ const ALLOWED_SYNC_WARNING_SHAPES: [&str; 21] = [
     "RemovalsSkippedAfterFailures",
     "PruneRefused{path:PathBuf,reason:String}",
     "PruneKeptDirectory{path:PathBuf}",
+    "PruneLeftDirectory{path:PathBuf,reason:String}",
     "OrphanRecordPathUnknown{source:String,artifact:String,layout:String}",
     "ReleasedUnderLive{source:String,artifact:String,path:PathBuf,reason:RemovalReason}",
     "KeptLocalChange{source:String,artifact:String,path:PathBuf,change:LocalChange,reason:RemovalReason}",

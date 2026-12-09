@@ -124,12 +124,65 @@ fn foreign_paths_with(
             }
         }
     }
-    unstamped.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
-    for dir in unstamped {
-        if !changed.iter().any(|path| path.starts_with(&dir)) {
+    insert_bare_directories(&mut changed, unstamped);
+    Ok(changed)
+}
+
+/// Whether `paths` holds `dir` or a path below it.
+fn holds_at_or_below(paths: &BTreeSet<PathBuf>, dir: &Path) -> bool {
+    paths
+        .range::<Path, _>((std::ops::Bound::Included(dir), std::ops::Bound::Unbounded))
+        .next()
+        .is_some_and(|path| path.starts_with(dir))
+}
+
+/// Adds each of `directories` that holds no changed entry: it is itself the entry nobody staged.
+fn insert_bare_directories(changed: &mut BTreeSet<PathBuf>, mut directories: Vec<PathBuf>) {
+    directories.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in directories {
+        if !holds_at_or_below(changed, &dir) {
             changed.insert(dir);
         }
     }
+}
+
+/// The entries under the directory `root` that `listed` does not name: files, links and special
+/// files, and each directory that neither is in `stamped` nor leads to a listed path. Without
+/// `stamped` no directory is reported: a Git checkout holds an empty one per submodule, and
+/// nothing tells it from one a user made. `skip` names one entry of the root that is not looked at.
+pub(super) fn unlisted_entries(
+    root: &Path,
+    listed: &BTreeSet<PathBuf>,
+    stamped: Option<&BTreeSet<PathBuf>>,
+    skip: Option<&Path>,
+) -> Result<BTreeSet<PathBuf>> {
+    let mut changed = BTreeSet::new();
+    let mut bare = Vec::new();
+    let relative = |path: &Path| path.strip_prefix(root).map(Path::to_path_buf).ok();
+    let walk = walkdir::WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| {
+            skip.is_none_or(|skip| relative(entry.path()).as_deref() != Some(skip))
+        });
+    for entry in walk {
+        let entry =
+            entry.map_err(|e| Error::Projection(format!("walk {}: {e}", root.display())))?;
+        let Some(path) = relative(entry.path()) else {
+            continue;
+        };
+        if entry.file_type().is_dir() {
+            let staged = |stamped: &BTreeSet<PathBuf>| {
+                stamped.contains(&path) || holds_at_or_below(listed, &path)
+            };
+            if stamped.is_some_and(|stamped| !staged(stamped)) {
+                bare.push(path);
+            }
+        } else if !listed.contains(&path) {
+            changed.insert(path);
+        }
+    }
+    insert_bare_directories(&mut changed, bare);
     Ok(changed)
 }
 
@@ -314,6 +367,32 @@ mod tests {
         assert_eq!(
             foreign_paths(root.path(), &record).expect("allowed symlink, no stamps"),
             [PathBuf::from("nested")].into()
+        );
+    }
+
+    #[test]
+    fn unlisted_entries_name_bare_directories_and_special_files() {
+        let root = tempfile::tempdir().expect("root");
+        std::fs::create_dir_all(root.path().join("kept/deeper")).expect("mkdir");
+        std::fs::write(root.path().join("kept/file"), b"listed").expect("write");
+        std::fs::create_dir_all(root.path().join("mine/empty")).expect("mkdir");
+        std::fs::create_dir_all(root.path().join("held")).expect("mkdir");
+        std::fs::write(root.path().join("held/extra"), b"unlisted").expect("write");
+        std::fs::create_dir_all(root.path().join(".git/objects")).expect("mkdir");
+        let _listener =
+            std::os::unix::net::UnixListener::bind(root.path().join("socket")).expect("socket");
+        let listed = [PathBuf::from("kept/file")].into();
+        let stamped = [PathBuf::from("kept/deeper")].into();
+        let skip = Some(Path::new(".git"));
+        assert_eq!(
+            unlisted_entries(root.path(), &listed, Some(&stamped), skip).expect("check"),
+            ["held/extra", "mine/empty", "socket"]
+                .map(PathBuf::from)
+                .into()
+        );
+        assert_eq!(
+            unlisted_entries(root.path(), &listed, None, skip).expect("check"),
+            ["held/extra", "socket"].map(PathBuf::from).into()
         );
     }
 

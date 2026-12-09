@@ -401,7 +401,11 @@ re-pointed — each is a conflict for its artifact. On a TTY, phora asks `[s]kip
 it stays on disk with its record and is reported on every sync as `phora: keeping
 <source>:<artifact> (<why>) at <path>: <what changed>` (`kept_local_change` in
 `--json`); `--force` deletes the listed entries, and leaves a directory standing in a
-listed file's place and whatever lies behind a symlink.
+listed file's place and whatever lies behind a symlink. In a `history` deployment a
+file you added is a conflict as well, since it may be work in progress; `--force`
+removes the tracked files and the Git metadata and leaves that file. A directory the
+removal emptied and cannot delete is reported (`prune_left_directory`) and the run
+succeeds.
 A copy whose record `phora rebuild-registry` wrote where none stood proves nothing
 about who put the files there, so removing it is a conflict as well, until a deploy
 rewrites it.

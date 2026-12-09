@@ -1220,3 +1220,117 @@ fn a_rebuilt_record_does_not_authorise_a_removal_beside_a_live_leaf() {
     assert_eq!(read(&project.out("skills/keep/notes.md")), "n\n");
     assert_eq!(applied(&pruned, "removed"), names(&[]));
 }
+
+#[test]
+fn a_directory_the_user_added_survives_the_change_to_a_collapsed_copy() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    fs::create_dir_all(project.out("skills/mine/deeper")).expect("user directories");
+    project.bind("", "");
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["skills"]));
+    assert!(is_real_directory(&project.out("skills/mine/deeper")));
+}
+
+#[test]
+fn a_socket_the_user_added_survives_an_update_and_a_prune_of_a_history_deployment() {
+    let project = history_project();
+    project.bind("", "history = true\n");
+    project.sync(&[]);
+    let socket = project.out("s/docs/sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("user socket");
+    commit_upstream(&project, "a.md", "a2\n");
+    project.run(&["update"]);
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["s"]));
+    assert!(fs::symlink_metadata(&socket).is_ok());
+
+    unbind(&project, "");
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["s"]));
+    assert!(fs::symlink_metadata(&socket).is_ok());
+}
+
+#[test]
+fn leaves_below_a_file_that_replaced_their_directory_are_forgotten() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    fs::remove_dir_all(project.out("skills")).expect("remove directory");
+    fs::write(project.out("skills"), "mine\n").expect("user file");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(applied(&pruned, "removed"), names(&[]));
+    assert_eq!(read(&project.out("skills")), "mine\n");
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_forced_prune_leaves_directories_behind_a_link_alone() {
+    let project = Project::new(&[("skills/sub/c.md", "c\n"), ("skills/sub/deep/x.md", "x\n")]);
+    project.bind("", "");
+    project.sync(&[]);
+    let moved = project.outside("moved");
+    fs::rename(project.out("skills/sub"), &moved).expect("move subdirectory");
+    symlink(&moved, project.out("skills/sub")).expect("link in its place");
+    fs::remove_file(moved.join("deep/x.md")).expect("user removal");
+    unbind(&project, "");
+
+    project.sync(&["--prune", "--force"]);
+
+    assert!(is_real_directory(&moved.join("deep")));
+    assert_eq!(read(&moved.join("c.md")), "c\n");
+    assert!(is_symlink(&project.out("skills/sub")));
+}
+
+#[test]
+fn a_file_the_user_added_to_a_history_deployment_survives_a_forced_prune() {
+    let project = history_project();
+    project.bind("", "history = true\n");
+    project.sync(&[]);
+    fs::write(project.out("s/docs/mine.md"), "mine\n").expect("user file");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(conflicts(&pruned), names(&["s"]));
+    assert_eq!(read(&project.out("s/a.md")), "a\n");
+
+    let forced = project.sync(&["--prune", "--force"]);
+
+    assert_eq!(applied(&forced, "removed"), names(&["s"]));
+    assert_eq!(read(&project.out("s/docs/mine.md")), "mine\n");
+    assert!(!project.out("s/a.md").exists());
+    assert!(!project.out("s/docs/c.md").exists());
+    assert!(!project.out("s/.git").exists());
+    assert_eq!(warnings(&forced, "prune_kept_directory").len(), 1);
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_directory_the_sweep_cannot_remove_is_reported_and_the_prune_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    unbind(&project, "");
+    let out = project.root.join("out");
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o555)).expect("read-only target");
+
+    let pruned = project.sync(&["--prune"]);
+
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).expect("restore target");
+    assert_eq!(applied(&pruned, "removed"), names(&["skills"]));
+    assert_eq!(warnings(&pruned, "prune_left_directory").len(), 1);
+    assert!(is_real_directory(&project.out("skills")));
+    assert!(!project.out("skills/keep").exists());
+    assert!(project.record_files().is_empty());
+}

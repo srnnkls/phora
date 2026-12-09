@@ -278,6 +278,11 @@ pub enum SyncWarning {
     PruneKeptDirectory {
         path: PathBuf,
     },
+    /// A directory emptied of its pruned artifacts could not be removed.
+    PruneLeftDirectory {
+        path: PathBuf,
+        reason: String,
+    },
     OrphanRecordPathUnknown {
         source: String,
         artifact: String,

@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 use crate::sync::model::{
     LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ScannedFile,
 };
-use crate::sync::scan::{link_target_bytes, mtime_secs, scan_dir_soft};
+use crate::sync::scan::{link_target_bytes, mtime_secs};
 use crate::sync::state::{
     ArtifactKey, ArtifactRecord, Ejection, ManifestEntryKind, ManifestFile, RecordKind, StateStore,
 };
@@ -164,18 +164,13 @@ fn classify_artifact_state(
     }
 
     if record.history {
-        let scan = scan_dir_soft(target_path)?;
-        let known: HashSet<&PathBuf> = record.files.iter().map(|f| &f.path).collect();
-        for cf in &scan.files {
-            if !known.contains(&cf.path) && cf.path != Path::new(".git") {
-                changed.insert(cf.path.clone());
-            }
-        }
-        for path in scan.symlinks {
-            if !known.contains(&path) {
-                changed.insert(path);
-            }
-        }
+        let listed = record.files.iter().map(|f| f.path.clone()).collect();
+        changed.extend(super::directories::unlisted_entries(
+            target_path,
+            &listed,
+            None,
+            Some(Path::new(".git")),
+        )?);
     } else {
         changed.extend(super::directories::foreign_paths(target_path, &record)?);
     }
@@ -356,6 +351,26 @@ fn listed_by_siblings<'a>(
     located.then_some(listed)
 }
 
+/// The directories sibling-shape records staged at or below `destination`, relative to it.
+fn stamped_by_siblings(destination: &Path, siblings: &[ArtifactRecord]) -> BTreeSet<PathBuf> {
+    let mut stamped = BTreeSet::new();
+    for sibling in siblings.iter().filter(|sibling| !sibling.history) {
+        let (Some(root), Some(stamps)) = (
+            super::prune::orphan_artifact_path(sibling),
+            sibling.directories.as_deref(),
+        ) else {
+            continue;
+        };
+        for stamp in stamps {
+            let staged: PathBuf = root.join(&stamp.path).components().collect();
+            if let Ok(relative) = staged.strip_prefix(destination) {
+                stamped.insert(relative.to_path_buf());
+            }
+        }
+    }
+    stamped
+}
+
 /// A destination recorded under its counterpart shape is redeployed under its own key, unless
 /// an entry on disk there is not what those records list: an edited or replaced file, or one
 /// no record lists. Siblings whose recorded path does not nest with it prove nothing either way.
@@ -392,13 +407,14 @@ fn classify_sibling_shape(
             }
         }
         if stat(&destination)?.is_some_and(|meta| meta.is_dir()) {
-            let scan = scan_dir_soft(&destination)?;
-            let on_disk = scan.files.into_iter().map(|file| file.path);
-            changed.extend(
-                on_disk
-                    .chain(scan.symlinks)
-                    .filter(|path| !listed.contains_key(path)),
-            );
+            let paths = listed.keys().cloned().collect();
+            let stamped = stamped_by_siblings(&destination, &siblings);
+            changed.extend(super::directories::unlisted_entries(
+                &destination,
+                &paths,
+                Some(&stamped),
+                None,
+            )?);
         } else if !listed.contains_key(Path::new("")) {
             changed.insert(PathBuf::new());
         }
