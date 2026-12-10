@@ -874,14 +874,19 @@ pub(super) struct Placement {
 
 impl Placement {
     /// The destination itself is not followed: deploy replaces whatever sits there.
-    pub fn new(target: &str, path: &Path) -> Result<Self> {
-        let physical = confine::normalize_physical_entry(path)?;
+    fn new(
+        target: &str,
+        path: &Path,
+        directories: &mut confine::PhysicalDirectories,
+    ) -> Result<Self> {
+        let physical = directories.entry(path)?;
         let identity = confine::fold_path(&physical);
         let parent_entries = path
             .ancestors()
             .skip(1)
             .map(|parent| {
-                confine::normalize_physical_entry(parent)
+                directories
+                    .entry(parent)
                     .map(|physical| confine::fold_path(&physical))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -905,6 +910,7 @@ fn projected_placements(projection: &Projection, config: &Config) -> Result<Vec<
     let cwd = std::env::current_dir()
         .map_err(|e| Error::Sync(format!("resolve current dir for overlap check: {e}")))?;
     let mut placements = Vec::new();
+    let mut directories = confine::PhysicalDirectories::default();
     for target_projection in &projection.targets {
         let Some(target) = config.targets.get(&target_projection.target) else {
             continue;
@@ -915,6 +921,7 @@ fn projected_placements(projection: &Projection, config: &Config) -> Result<Vec<
                 placements.push(Placement::new(
                     &target_projection.target,
                     &root.join(item.destination.as_str()),
+                    &mut directories,
                 )?);
             }
         }
