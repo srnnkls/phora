@@ -321,6 +321,94 @@ pub struct FileStateStore {
     pub(super) journal_root: PathBuf,
     pub(super) lock_timeout: std::time::Duration,
     pub(super) on_lock_wait: fn(),
+    records: RecordCache,
+}
+
+/// What tells one version of a record file from the next. A record is replaced by a rename,
+/// never written in place, so a new version is another file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    /// Seconds and nanoseconds of the last status change, which a write in place moves too.
+    changed: (i64, i64),
+}
+
+impl FileVersion {
+    /// Without a file identity a same-size rewrite within the clock's resolution would pass
+    /// for the version already parsed, so only a platform that names the file is trusted.
+    const IDENTIFIES: bool = cfg!(unix);
+
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let (device, inode, changed) = {
+            use std::os::unix::fs::MetadataExt as _;
+            (meta.dev(), meta.ino(), (meta.ctime(), meta.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let (device, inode, changed) = (0, 0, (0, 0));
+        Self {
+            device,
+            inode,
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            changed,
+        }
+    }
+}
+
+/// Record files as last parsed. A sync asks for the same record several times; one stat answers
+/// whether the parse still stands.
+#[derive(Default)]
+struct RecordCache {
+    parsed: std::sync::Mutex<std::collections::HashMap<PathBuf, (FileVersion, ArtifactRecord)>>,
+}
+
+impl RecordCache {
+    /// The record at `path`, `None` while nothing is there.
+    fn read(&self, path: &Path) -> Result<Option<ArtifactRecord>> {
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget(path);
+                return Ok(None);
+            }
+            Err(e) => {
+                return Err(StateError::StateStore(format!(
+                    "stat record {}: {e}",
+                    path.display()
+                )));
+            }
+        };
+        if !FileVersion::IDENTIFIES {
+            return read_record(path).map(Some);
+        }
+        let version = FileVersion::of(&meta);
+        if let Some((parsed_at, record)) = self.lock().get(path)
+            && *parsed_at == version
+        {
+            return Ok(Some(record.clone()));
+        }
+        let record = read_record(path)?;
+        self.lock()
+            .insert(path.to_path_buf(), (version, record.clone()));
+        Ok(Some(record))
+    }
+
+    fn forget(&self, path: &Path) {
+        self.lock().remove(path);
+    }
+
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<PathBuf, (FileVersion, ArtifactRecord)>>
+    {
+        self.parsed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 const META_VERSION: u32 = 1;
@@ -352,6 +440,7 @@ impl FileStateStore {
             journal_root,
             lock_timeout: super::locking::DEFAULT_LOCK_TIMEOUT,
             on_lock_wait: || {},
+            records: RecordCache::default(),
         })
     }
 
@@ -553,9 +642,13 @@ fn atomic_write_with(
     })
 }
 
-fn collect_records(artifacts_dir: &Path, out: &mut Vec<ArtifactRecord>) -> Result<()> {
+fn collect_records(
+    artifacts_dir: &Path,
+    cache: &RecordCache,
+    out: &mut Vec<ArtifactRecord>,
+) -> Result<()> {
     walk_record_files(artifacts_dir, &mut |path| {
-        out.push(read_record(path)?);
+        out.extend(cache.read(path)?);
         Ok(ControlFlow::Continue(()))
     })
     .map(|_| ())
@@ -626,18 +719,14 @@ fn sort_records(records: &mut [ArtifactRecord]) {
 
 impl StateStore for FileStateStore {
     fn artifact(&self, key: &ArtifactKey) -> Result<Option<ArtifactRecord>> {
-        let path = self.record_path(key);
-        if path.exists() {
-            Ok(Some(read_record(&path)?))
-        } else {
-            Ok(None)
-        }
+        self.records.read(&self.record_path(key))
     }
 
     fn put_artifact(&self, record: &ArtifactRecord) -> Result<()> {
         let path = self.record_path(&record.key);
         let serialized = toml::to_string(record)
             .map_err(|e| StateError::StateStore(format!("serialize record: {e}")))?;
+        self.records.forget(&path);
         atomic_write(&path, &serialized)
     }
 
@@ -660,6 +749,7 @@ impl StateStore for FileStateStore {
             if same_device {
                 let serialized = toml::to_string(record)
                     .map_err(|e| StateError::StateStore(format!("serialize record: {e}")))?;
+                self.records.forget(&path);
                 return atomic_write_with(&path, &serialized, super::sync_to_device);
             }
         }
@@ -670,6 +760,7 @@ impl StateStore for FileStateStore {
 
     fn remove_artifact(&self, key: &ArtifactKey) -> Result<()> {
         let path = self.record_path(key);
+        self.records.forget(&path);
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -687,7 +778,7 @@ impl StateStore for FileStateStore {
             .join(target)
             .join("artifacts");
         let mut records = Vec::new();
-        collect_records(&artifacts_dir, &mut records)?;
+        collect_records(&artifacts_dir, &self.records, &mut records)?;
         sort_records(&mut records);
         Ok(records)
     }
@@ -712,7 +803,11 @@ impl StateStore for FileStateStore {
             if !target.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
             }
-            collect_records(&target.path().join("artifacts"), &mut records)?;
+            collect_records(
+                &target.path().join("artifacts"),
+                &self.records,
+                &mut records,
+            )?;
         }
         sort_records(&mut records);
         Ok(records)
@@ -764,6 +859,64 @@ mod tests {
     use crate::sync::state::ProjectId;
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
+
+    fn committed(commit: &str) -> ArtifactRecord {
+        let mut record = record("t", "s", "a.md");
+        commit.clone_into(&mut record.commit);
+        record
+    }
+
+    #[test]
+    fn a_record_replaced_behind_the_store_is_read_again() {
+        let dir = TempDir::new().expect("state");
+        let store = FileStateStore::open(dir.path().to_path_buf()).expect("store");
+        let other = FileStateStore::open(dir.path().to_path_buf()).expect("second store");
+        let first = committed("0000001");
+        store.put_artifact(&first).expect("put");
+        assert_eq!(
+            store.artifact(&first.key).expect("read"),
+            Some(first.clone())
+        );
+
+        let second = committed("0000002");
+        other.put_artifact(&second).expect("put behind the store");
+
+        assert_eq!(
+            store.artifact(&first.key).expect("read"),
+            Some(second.clone())
+        );
+        assert_eq!(store.all_artifacts().expect("list"), vec![second]);
+
+        other
+            .remove_artifact(&first.key)
+            .expect("remove behind the store");
+
+        assert_eq!(store.artifact(&first.key).expect("read"), None);
+        assert!(store.all_artifacts().expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_record_rewritten_in_place_is_read_again() {
+        let dir = TempDir::new().expect("state");
+        let store = FileStateStore::open(dir.path().to_path_buf()).expect("store");
+        let first = committed("0000001");
+        store.put_artifact(&first).expect("put");
+        assert_eq!(
+            store.artifact(&first.key).expect("read"),
+            Some(first.clone())
+        );
+
+        let path = store.record_path(&first.key);
+        let edited = std::fs::read_to_string(&path)
+            .expect("record")
+            .replace("0000001", "0000002");
+        std::fs::write(&path, edited).expect("rewrite in place, same size");
+
+        assert_eq!(
+            store.artifact(&first.key).expect("read"),
+            Some(committed("0000002"))
+        );
+    }
 
     #[test]
     fn failed_flush_does_not_publish_the_new_record() {

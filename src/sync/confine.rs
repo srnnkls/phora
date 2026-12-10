@@ -232,6 +232,29 @@ pub(super) fn normalize_physical_entry(path: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Directories by physical path, each resolved once: the destinations of one check share
+/// their ancestors, and resolving one costs a walk of the whole path.
+#[derive(Default)]
+pub(super) struct PhysicalDirectories {
+    resolved: std::collections::HashMap<PathBuf, PathBuf>,
+}
+
+impl PhysicalDirectories {
+    /// As [`normalize_physical_entry`].
+    pub(super) fn entry(&mut self, path: &Path) -> Result<PathBuf> {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return normalize_physical(path);
+        };
+        if let Some(physical) = self.resolved.get(parent) {
+            return Ok(physical.join(name));
+        }
+        let physical = normalize_physical(parent)?;
+        let entry = physical.join(name);
+        self.resolved.insert(parent.to_path_buf(), physical);
+        Ok(entry)
+    }
+}
+
 /// Resolves a path to its physical identity without requiring the final path to exist.
 pub(super) fn normalize_physical(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() {
