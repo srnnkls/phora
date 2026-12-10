@@ -52,8 +52,12 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             to,
         } => format!("{source} → {target}: {from} → {to}"),
         SyncWarning::OrphanedRecords { count } => format!(
-            "{count} orphaned record(s) no longer in config — run `phora list --orphans` \
-             to inspect, `phora sync --prune` to remove"
+            "{count} orphaned record(s) — run `phora list --orphans` to inspect, \
+             `phora sync --prune` to remove"
+        ),
+        SyncWarning::OrphansKeptByPrune { count } => format!(
+            "{count} orphaned record(s) left in place by this prune — run `phora list --orphans` \
+             to inspect"
         ),
         SyncWarning::RemovalsSkippedAfterFailures => {
             "skipping removals because some artifacts failed to deploy".to_owned()
@@ -66,25 +70,20 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             "kept directory {}: it still holds files phora does not manage",
             path.display()
         ),
+        SyncWarning::PruneLeftDirectory { path, reason } => {
+            format!("left the emptied directory {}: {reason}", path.display())
+        }
         SyncWarning::OrphanRecordPathUnknown {
             source,
             artifact,
             layout,
-        } => format!(
-            "dropping the record for orphaned {source}:{artifact} only — its on-disk path \
-             cannot be reconstructed (layout `{layout}` unrecognized or missing its separator); \
-             any file is left in place rather than deleting a guessed path"
-        ),
+        } => format_path_unknown(source, artifact, layout),
         SyncWarning::ReleasedUnderLive {
             source,
             artifact,
             path,
             reason,
-        } => format!(
-            "unrecorded {source}:{artifact} ({}) but kept {} (a live artifact sits there)",
-            reason.describe(),
-            path.display()
-        ),
+        } => format_released_under_live(source, artifact, path, *reason),
         SyncWarning::KeptLocalChange {
             source,
             artifact,
@@ -171,6 +170,27 @@ fn format_conflict_modified(
     out
 }
 
+fn format_path_unknown(source: &str, artifact: &str, layout: &str) -> String {
+    format!(
+        "dropping the record for {source}:{artifact} only — its on-disk path cannot be \
+         reconstructed (no recorded deploy root, or layout `{layout}` unrecognized or missing \
+         its separator); any file is left in place rather than deleting a guessed path"
+    )
+}
+
+fn format_released_under_live(
+    source: &str,
+    artifact: &str,
+    path: &std::path::Path,
+    reason: crate::sync::RemovalReason,
+) -> String {
+    format!(
+        "unrecorded {source}:{artifact} ({}) but kept {} (a live artifact sits there)",
+        reason.describe(),
+        path.display()
+    )
+}
+
 fn format_kept_local_change(
     source: &str,
     artifact: &str,
@@ -184,6 +204,9 @@ fn format_kept_local_change(
         LocalChange::Modified { .. } => "it was modified locally",
         LocalChange::Replaced => "something phora did not deploy replaced it",
         LocalChange::Repointed => "the link now points elsewhere",
+        LocalChange::Unproven => {
+            "its record was rebuilt from disk, so nothing shows phora deployed it"
+        }
     };
     let mut out = format!(
         "keeping {source}:{artifact} ({why}) at {}: {what}",
@@ -299,24 +322,20 @@ pub(super) fn format_orphans(orphans: &[OrphanListing]) -> String {
         let _ = writeln!(out, "No orphaned records.");
         return out;
     }
-    let _ = writeln!(out, "orphaned records (no longer in config):");
+    let _ = writeln!(out, "orphaned records:");
     for orphan in orphans {
-        match &orphan.path {
-            Some(path) => {
-                let _ = writeln!(
-                    out,
-                    "  {}/{}  {path}  [was {}]",
-                    orphan.source, orphan.artifact, orphan.target
-                );
-            }
-            None => {
-                let _ = writeln!(
-                    out,
-                    "  {}/{}  path unknown (legacy record — no deploy root)  [was {}]",
-                    orphan.source, orphan.artifact, orphan.target
-                );
-            }
-        }
+        let path = orphan
+            .path
+            .as_deref()
+            .unwrap_or("path unknown (legacy record — no deploy root)");
+        let _ = writeln!(
+            out,
+            "  {}/{}  {path}  [was {}]  {}",
+            orphan.source,
+            orphan.artifact,
+            orphan.target,
+            orphan.reason.describe()
+        );
     }
     out
 }

@@ -189,6 +189,7 @@ fn assert_request_flow_returns_conflict_warning_and_remove_outcomes() {
         deploy_root: Some(orphan_root.to_string_lossy().into_owned()),
         layout_separator: None,
         link_target: None,
+        provenance: phora::sync::state::Provenance::Deployed,
     }).expect("seed orphan record");
 
     let spy = SpyResolver::new();
@@ -1135,16 +1136,18 @@ fn public_sync_tree_escape_hatches(path: &Path) -> Vec<String> {
         .collect()
 }
 
-const ALLOWED_SYNC_WARNING_SHAPES: [&str; 20] = [
+const ALLOWED_SYNC_WARNING_SHAPES: [&str; 22] = [
     "Projection(ProjectionWarning)",
     "MalformedTransitiveHooks{target:String,detail:String}",
     "LinkPathNotPortable{source:String,path:PathBuf}",
     "UnboundSource{source:String}",
     "ReferenceMoved{source:String,target:String,from:String,to:String}",
     "OrphanedRecords{count:usize}",
+    "OrphansKeptByPrune{count:usize}",
     "RemovalsSkippedAfterFailures",
     "PruneRefused{path:PathBuf,reason:String}",
     "PruneKeptDirectory{path:PathBuf}",
+    "PruneLeftDirectory{path:PathBuf,reason:String}",
     "OrphanRecordPathUnknown{source:String,artifact:String,layout:String}",
     "ReleasedUnderLive{source:String,artifact:String,path:PathBuf,reason:RemovalReason}",
     "KeptLocalChange{source:String,artifact:String,path:PathBuf,change:LocalChange,reason:RemovalReason}",

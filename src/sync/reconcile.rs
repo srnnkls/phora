@@ -106,9 +106,9 @@ fn classify_desired<R>(
                 },
                 policy,
             )),
-            ManagedCondition::Replaced | ManagedCondition::Repointed => {
-                Some(collision(desired, ConflictKind::Foreign, policy))
-            }
+            ManagedCondition::Replaced
+            | ManagedCondition::Repointed
+            | ManagedCondition::Unproven => Some(collision(desired, ConflictKind::Foreign, policy)),
             ManagedCondition::Clean | ManagedCondition::MetadataChangedButContentClean { .. }
                 if managed.overlay_stale =>
             {

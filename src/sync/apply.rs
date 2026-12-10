@@ -512,6 +512,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 

@@ -329,6 +329,17 @@ impl WorktreeMirrorGuard {
     }
 
     fn create_gitlink_directories(&self, deploy_root: &Path, commit: &Commit) -> Result<()> {
+        for directory in self.gitlink_directories(commit)? {
+            std::fs::create_dir_all(deploy_root.join(directory)).map_err(|error| {
+                SourceError::Source(format!("create gitlink deployment directory: {error}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The directories a checkout of `commit` holds a submodule at, relative to its root. No
+    /// file of the tree lies in them, so nothing else tells them from a directory a user made.
+    pub fn gitlink_directories(&self, commit: &Commit) -> Result<Vec<PathBuf>> {
         let oid = gix::ObjectId::from_hex(commit.as_str().as_bytes()).map_err(|error| {
             SourceError::Source(format!("parse worktree commit {commit}: {error}"))
         })?;
@@ -340,30 +351,29 @@ impl WorktreeMirrorGuard {
             })?
             .tree()
             .map_err(|error| SourceError::Source(format!("read worktree commit tree: {error}")))?;
-        self.create_gitlink_directories_in_tree(deploy_root, &tree)
+        let mut directories = Vec::new();
+        self.collect_gitlink_directories(Path::new(""), &tree, &mut directories)?;
+        Ok(directories)
     }
 
-    fn create_gitlink_directories_in_tree(
+    fn collect_gitlink_directories(
         &self,
-        deploy_root: &Path,
+        prefix: &Path,
         tree: &gix::Tree<'_>,
+        directories: &mut Vec<PathBuf>,
     ) -> Result<()> {
         for entry in tree.iter() {
             let entry = entry.map_err(|error| {
                 SourceError::Source(format!("read worktree tree entry: {error}"))
             })?;
-            let path = deploy_root.join(entry.filename().to_string());
+            let path = prefix.join(entry.filename().to_string());
             match entry.kind() {
-                gix::object::tree::EntryKind::Commit => {
-                    std::fs::create_dir_all(path).map_err(|error| {
-                        SourceError::Source(format!("create gitlink deployment directory: {error}"))
-                    })?;
-                }
+                gix::object::tree::EntryKind::Commit => directories.push(path),
                 gix::object::tree::EntryKind::Tree => {
                     let child = self.mirror.find_tree(entry.object_id()).map_err(|error| {
                         SourceError::Source(format!("read worktree subtree: {error}"))
                     })?;
-                    self.create_gitlink_directories_in_tree(&path, &child)?;
+                    self.collect_gitlink_directories(&path, &child, directories)?;
                 }
                 _ => {}
             }

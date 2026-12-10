@@ -96,7 +96,9 @@ below is the durable one-sentence record.
   only reads, answering where a path lies relative to an anchor directory's
   mount and whether its absence is proven.
 - INV-4 — serialized formats (lock, registry, journal, config, cache/mirror
-  layout) stay byte-identical throughout; no schema or version bump.
+  layout) stay byte-identical throughout; no schema or version bump. A record
+  field that is optional and omitted when empty is admitted (`deploy_root`,
+  `layout_separator`, `link_target`, `provenance`).
 - INV-5 — artifact, source, variable, and file digests, modes, mtimes,
   manifests, symlink rejection, and template errors are unchanged when export
   moves out of source.

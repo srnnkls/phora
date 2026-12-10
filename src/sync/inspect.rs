@@ -1,11 +1,13 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::sync::model::{ManagedArtifact, ManagedCondition, ObservedArtifact, ScannedFile};
-use crate::sync::scan::{link_target_bytes, mtime_secs, scan_dir_soft};
+use crate::sync::model::{
+    LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ScannedFile,
+};
+use crate::sync::scan::{link_target_bytes, mtime_secs};
 use crate::sync::state::{
-    ArtifactKey, ArtifactRecord, Ejection, ManifestEntryKind, ManifestFile, StateStore,
+    ArtifactKey, ArtifactRecord, Ejection, ManifestEntryKind, ManifestFile, RecordKind, StateStore,
 };
 
 #[derive(Debug)]
@@ -93,32 +95,18 @@ fn classify_artifact_state(
     key: &ArtifactKey,
     expected_vars_digest: Option<&str>,
 ) -> Result<ArtifactClassification> {
-    let is_ejected = ejected.iter().any(|e| {
-        e.source == expected_source
-            && (e.artifact == artifact_name
-                || artifact_name.starts_with(&format!("{}/", e.artifact))
-                || e.artifact.starts_with(&format!("{artifact_name}/")))
-    });
-    if is_ejected {
+    if ejected
+        .iter()
+        .any(|entry| entry.covers(expected_source, artifact_name))
+    {
         return Ok(ArtifactClassification::unmanaged(ArtifactState::Ejected));
     }
 
-    match target_path.try_exists() {
-        Ok(false) => {
-            return Ok(ArtifactClassification::unmanaged(ArtifactState::Missing));
-        }
-        Ok(true) => {}
-        Err(e) => {
-            return Err(Error::Projection(format!(
-                "stat {}: {e}",
-                target_path.display()
-            )));
-        }
-    }
+    let Some(entry) = destination_entry(target_path, store, key)? else {
+        return Ok(ArtifactClassification::unmanaged(ArtifactState::Missing));
+    };
 
-    if std::fs::symlink_metadata(target_path)
-        .is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
-    {
+    if entry.is_file() || entry.file_type().is_symlink() {
         return check_file_artifact_state(
             target_path,
             expected_source,
@@ -129,7 +117,7 @@ fn classify_artifact_state(
         );
     }
 
-    let record = match artifact_record(store, key, expected_source)? {
+    let record = match artifact_record(target_path, store, key, expected_source)? {
         RecordLookup::Managed(record) => record,
         RecordLookup::Classified(classification) => return Ok(classification),
     };
@@ -176,18 +164,13 @@ fn classify_artifact_state(
     }
 
     if record.history {
-        let scan = scan_dir_soft(target_path)?;
-        let known: HashSet<&PathBuf> = record.files.iter().map(|f| &f.path).collect();
-        for cf in &scan.files {
-            if !known.contains(&cf.path) && cf.path != Path::new(".git") {
-                changed.insert(cf.path.clone());
-            }
-        }
-        for path in scan.symlinks {
-            if !known.contains(&path) {
-                changed.insert(path);
-            }
-        }
+        let listed = record.files.iter().map(|f| f.path.clone()).collect();
+        changed.extend(super::directories::unlisted_entries(
+            target_path,
+            &listed,
+            None,
+            Some(Path::new(".git")),
+        )?);
     } else {
         changed.extend(super::directories::foreign_paths(target_path, &record)?);
     }
@@ -202,6 +185,30 @@ fn classify_artifact_state(
     Ok(ArtifactClassification::managed(state, record))
 }
 
+/// The entry at a destination, read without following a link; `None` while nothing is there.
+/// A deployed link whose source path is gone also reads as nothing, so it is redeployed; any
+/// other dangling link is an entry phora did not put there.
+fn destination_entry(
+    target_path: &Path,
+    store: &dyn StateStore,
+    key: &ArtifactKey,
+) -> Result<Option<std::fs::Metadata>> {
+    let entry = match std::fs::symlink_metadata(target_path) {
+        Ok(entry) => entry,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Error::Projection(format!(
+                "stat {}: {e}",
+                target_path.display()
+            )));
+        }
+    };
+    let dangling_deployed_link = entry.file_type().is_symlink()
+        && !target_path.exists()
+        && store.artifact(key)?.is_some_and(|record| record.linked);
+    Ok((!dangling_deployed_link).then_some(entry))
+}
+
 /// Drift check when the target IS a single renamed FILE, not a directory of recorded files.
 fn check_file_artifact_state(
     file_path: &Path,
@@ -211,7 +218,7 @@ fn check_file_artifact_state(
     key: &ArtifactKey,
     expected_vars_digest: Option<&str>,
 ) -> Result<ArtifactClassification> {
-    let record = match artifact_record(store, key, expected_source)? {
+    let record = match artifact_record(file_path, store, key, expected_source)? {
         RecordLookup::Managed(record) => record,
         RecordLookup::Classified(classification) => return Ok(classification),
     };
@@ -250,20 +257,17 @@ fn check_file_artifact_state(
 }
 
 fn artifact_record(
+    target_path: &Path,
     store: &dyn StateStore,
     key: &ArtifactKey,
     expected_source: &str,
 ) -> Result<RecordLookup> {
     let Some(record) = store.artifact(key)? else {
-        if let Some(record) = managed_under_sibling_shape(store, key, expected_source)? {
-            return Ok(RecordLookup::Classified(ArtifactClassification::managed(
-                ArtifactState::Outdated,
-                record,
-            )));
-        }
-        return Ok(RecordLookup::Classified(ArtifactClassification::unmanaged(
-            ArtifactState::Foreign,
-        )));
+        let siblings = managed_under_sibling_shape(store, key, expected_source)?;
+        return Ok(RecordLookup::Classified(classify_sibling_shape(
+            target_path,
+            siblings,
+        )?));
     };
     if record.linked {
         return Ok(RecordLookup::Classified(ArtifactClassification::managed(
@@ -279,12 +283,12 @@ fn artifact_record(
     Ok(RecordLookup::Managed(record))
 }
 
-/// Finds `expected_source` under the collapsed-dir/per-leaf counterpart of `key`.
+/// Finds the records of `expected_source` under the collapsed-dir/per-leaf counterpart of `key`.
 fn managed_under_sibling_shape(
     store: &dyn StateStore,
     key: &ArtifactKey,
     expected_source: &str,
-) -> Result<Option<ArtifactRecord>> {
+) -> Result<Vec<ArtifactRecord>> {
     let under = |child: &str, parent: &str| {
         child
             .strip_prefix(parent)
@@ -293,11 +297,146 @@ fn managed_under_sibling_shape(
     Ok(store
         .target_artifacts(&key.target)?
         .into_iter()
-        .find(|record| {
+        .filter(|record| {
             record.key.source == expected_source
                 && (under(&record.key.artifact, &key.artifact)
                     || under(&key.artifact, &record.key.artifact))
-        }))
+        })
+        .collect())
+}
+
+/// What a sibling-shape record says sits at one path at or below the destination.
+enum Listed<'a> {
+    File(&'a ManifestFile),
+    Link(Option<&'a Path>),
+}
+
+/// The entries sibling-shape records list at or below `destination`, keyed by their path
+/// relative to it; `None` when no sibling's recorded path nests with the destination.
+fn listed_by_siblings<'a>(
+    destination: &Path,
+    siblings: &'a [ArtifactRecord],
+) -> Option<BTreeMap<PathBuf, Listed<'a>>> {
+    let mut listed = BTreeMap::new();
+    let mut located = false;
+    for sibling in siblings.iter().filter(|sibling| !sibling.history) {
+        let Some(root) = super::prune::orphan_artifact_path(sibling) else {
+            continue;
+        };
+        if let Ok(below) = root.strip_prefix(destination) {
+            located = true;
+            if sibling.linked {
+                let target = sibling.link_target.as_deref().map(Path::new);
+                listed.insert(below.to_path_buf(), Listed::Link(target));
+            } else if sibling.kind == RecordKind::File {
+                if let Some(file) = sibling.files.first() {
+                    listed.insert(below.to_path_buf(), Listed::File(file));
+                }
+            } else {
+                for file in &sibling.files {
+                    listed.insert(below.join(&file.path), Listed::File(file));
+                }
+            }
+        } else if let Ok(above) = destination.strip_prefix(&root)
+            && !sibling.linked
+        {
+            located = true;
+            for file in &sibling.files {
+                if let Ok(relative) = file.path.strip_prefix(above) {
+                    listed.insert(relative.to_path_buf(), Listed::File(file));
+                }
+            }
+        }
+    }
+    located.then_some(listed)
+}
+
+/// The directories sibling-shape records staged at or below `destination`, relative to it.
+fn stamped_by_siblings(destination: &Path, siblings: &[ArtifactRecord]) -> BTreeSet<PathBuf> {
+    let mut stamped = BTreeSet::new();
+    for sibling in siblings.iter().filter(|sibling| !sibling.history) {
+        let (Some(root), Some(stamps)) = (
+            super::prune::orphan_artifact_path(sibling),
+            sibling.directories.as_deref(),
+        ) else {
+            continue;
+        };
+        for stamp in stamps {
+            let staged: PathBuf = root.join(&stamp.path).components().collect();
+            if let Ok(relative) = staged.strip_prefix(destination) {
+                stamped.insert(relative.to_path_buf());
+            }
+        }
+    }
+    stamped
+}
+
+/// A destination recorded under its counterpart shape is redeployed under its own key, unless
+/// an entry on disk there is not what those records list: an edited or replaced file, or one
+/// no record lists. Siblings whose recorded path does not nest with it prove nothing either way.
+fn classify_sibling_shape(
+    target_path: &Path,
+    siblings: Vec<ArtifactRecord>,
+) -> Result<ArtifactClassification> {
+    if siblings.is_empty() {
+        return Ok(ArtifactClassification::unmanaged(ArtifactState::Foreign));
+    }
+    let destination: PathBuf = target_path.components().collect();
+    let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
+    if let Some(listed) = listed_by_siblings(&destination, &siblings) {
+        let stat = |path: &Path| match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Projection(format!("stat {}: {e}", path.display()))),
+        };
+        for (relative, entry) in &listed {
+            let path = if relative.as_os_str().is_empty() {
+                destination.clone()
+            } else {
+                destination.join(relative)
+            };
+            let Some(meta) = stat(&path)? else {
+                continue;
+            };
+            let unchanged = match entry {
+                Listed::File(file) => matches_manifest(&path, &meta, file)?,
+                Listed::Link(target) => link_change(&path, &meta, *target).is_none(),
+            };
+            if !unchanged {
+                changed.insert(relative.clone());
+            }
+        }
+        if stat(&destination)?.is_some_and(|meta| meta.is_dir()) {
+            let paths = listed.keys().cloned().collect();
+            let stamped = stamped_by_siblings(&destination, &siblings);
+            changed.extend(super::directories::unlisted_entries(
+                &destination,
+                &paths,
+                Some(&stamped),
+                None,
+            )?);
+        } else if !listed.contains_key(Path::new("")) {
+            changed.insert(PathBuf::new());
+        }
+    }
+    let state = if changed.is_empty() {
+        ArtifactState::Outdated
+    } else {
+        ArtifactState::Modified {
+            changed: changed
+                .into_iter()
+                .map(|relative| {
+                    if relative.as_os_str().is_empty() {
+                        destination.clone()
+                    } else {
+                        relative
+                    }
+                })
+                .collect(),
+        }
+    };
+    let record = siblings.into_iter().next();
+    Ok(ArtifactClassification { state, record })
 }
 
 fn classify_drift(
@@ -322,23 +461,81 @@ fn classify_drift(
     ArtifactState::Clean
 }
 
-/// Whether the entry at `path` still holds what `mf` recorded: a regular file by size and mtime,
-/// else by content; a link by its target bytes.
+/// Whether the entry at `path` still holds what `mf` recorded: a regular file by its bytes, a
+/// link by its target bytes. Its callers delete or overwrite on the answer, and a rewrite of equal
+/// length within the staging second passes a comparison of size and mtime.
 pub(super) fn matches_manifest(
     path: &Path,
     meta: &std::fs::Metadata,
     mf: &ManifestFile,
 ) -> Result<bool> {
     match mf.kind {
-        ManifestEntryKind::File if meta.is_file() => {
-            if meta.len() == mf.size && mtime_secs(meta, path)? == mf.mtime {
-                return Ok(true);
-            }
-            Ok(revalidate_file(path, meta, mf)?.is_some())
-        }
+        ManifestEntryKind::File if meta.is_file() => Ok(revalidate_file(path, meta, mf)?.is_some()),
         ManifestEntryKind::Link if meta.file_type().is_symlink() => link_matches(path, mf),
         ManifestEntryKind::File | ManifestEntryKind::Link => Ok(false),
     }
+}
+
+/// The listed files under `root` whose bytes no longer hash to what `record` holds.
+fn content_changes(root: &Path, record: &ArtifactRecord) -> Result<Vec<PathBuf>> {
+    let single = record.kind == RecordKind::File;
+    let mut changed = Vec::new();
+    for mf in &record.files {
+        if !matches!(mf.kind, ManifestEntryKind::File) {
+            continue;
+        }
+        let path = if single {
+            root.to_path_buf()
+        } else {
+            root.join(&mf.path)
+        };
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_file() && revalidate_file(&path, &meta, mf)?.is_none() {
+            changed.push(if single { path } else { mf.path.clone() });
+        }
+    }
+    Ok(changed)
+}
+
+/// Replaces the verdict size and mtime gave on a managed copy at `root` with one read from its
+/// bytes. For an artifact the caller is about to overwrite or remove.
+pub(super) fn with_content_proof(
+    observation: ObservedArtifact<ArtifactRecord>,
+    root: &Path,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let ObservedArtifact::Managed(mut managed) = observation else {
+        return Ok(observation);
+    };
+    let by_stat = matches!(
+        managed.condition,
+        ManagedCondition::Clean
+            | ManagedCondition::MetadataChangedButContentClean { .. }
+            | ManagedCondition::Outdated
+    );
+    if by_stat && !managed.record.linked {
+        let changed = content_changes(root, &managed.record)?;
+        if !changed.is_empty() {
+            managed.condition = ManagedCondition::Modified { changed };
+        }
+    }
+    Ok(ObservedArtifact::Managed(managed))
+}
+
+/// How the entry at a recorded link's path differs from the link phora deployed. Without a
+/// `recorded` target any symlink counts as that link.
+pub(super) fn link_change(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    recorded: Option<&Path>,
+) -> Option<LocalChange> {
+    if !metadata.file_type().is_symlink() {
+        return Some(LocalChange::Replaced);
+    }
+    let repointed =
+        recorded.is_some_and(|target| std::fs::read_link(path).ok().as_deref() != Some(target));
+    repointed.then_some(LocalChange::Repointed)
 }
 
 fn link_matches(path: &Path, mf: &ManifestFile) -> Result<bool> {
@@ -542,6 +739,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -580,6 +778,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -767,6 +966,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -981,6 +1181,7 @@ mod tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 

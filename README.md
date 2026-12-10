@@ -282,6 +282,8 @@ phora preview --json        # machine-readable plan
 # (<target> is a configured target or a composed id that preview prints, e.g. `d88b8686303f1b5e%`)
 phora eject <artifact> --source <source> --target <target>
 phora uneject <artifact> --source <source> --target <target>
+# An ejection also covers artifacts nested above or below the named one, within its source.
+# It ends with `uneject`, or when a prune forgets the record and nothing bound still matches it.
 
 # Maintenance / debugging
 phora rebuild-registry      # reconstruct registry from lock + on-disk targets
@@ -387,13 +389,46 @@ Artifacts the new commit no longer offers are removed and reported as `phora:
 removed <source>:<artifact> (removed upstream)`. `--prune` covers the other
 direction: artifacts you stopped selecting in config, or whose target you removed.
 
-Both removals delete only what phora can prove it deployed unchanged: a copy whose
-files still match its record, or a link that still points where phora pointed it.
-Anything else — a copy you edited, a file or directory that replaced a link, a link
-you re-pointed — is a conflict. On a TTY, phora asks `[s]kip / [d]elete / [e]ject /
-[a]bort`: eject forgets the record and keeps the files. Otherwise it stays on disk with
-its record and is reported on every sync as `phora: keeping <source>:<artifact> (<why>)
-at <path>: <what changed>` (`kept_local_change` in `--json`); `--force` deletes it.
+Both removals delete only what phora can prove it deployed unchanged: the files a
+copy's record lists, each while its bytes still hash to the record, or a link that still
+points where phora pointed it. A removal never touches an entry the record does not
+list. A file you added inside a copied directory stays, and the directories it keeps
+alive are reported as `kept directory <path>` (`prune_kept_directory`); a file you
+already deleted is no change. A listed file you edited, a symlink in its place or in
+the place of a directory above it, a file or directory that replaced a link, a link you
+re-pointed — each is a conflict for its artifact. On a TTY, phora asks `[s]kip /
+[d]elete / [e]ject / [a]bort`: eject forgets the record and keeps the files. Otherwise
+it stays on disk with its record and is reported on every sync as `phora: keeping
+<source>:<artifact> (<why>) at <path>: <what changed>` (`kept_local_change` in
+`--json`); `--force` deletes the listed entries, and leaves a directory standing in a
+listed file's place and whatever lies behind a symlink. In a `history` deployment a
+file or directory you added is a conflict as well, since it may be work in progress;
+`--force` removes the tracked files and the Git metadata and leaves what you added. A directory the
+removal emptied and cannot delete is reported (`prune_left_directory`) and the run
+succeeds.
+A copy whose record `phora rebuild-registry` wrote where none stood proves nothing
+about who put the files there, so removing it is a conflict as well, until a deploy
+rewrites it.
+
+Only a deletion is reported as removed; a record whose files were already gone is
+forgotten without a line. A record forgotten while its files stay is reported by a
+warning: `orphan_record_path_unknown` when phora cannot reconstruct the record's path,
+`released_under_live` when a live artifact holds the path. Files of a retiring record
+that lie inside another artifact's deployment are that artifact's: the rest of the
+record's files are removed around them, and the record itself stays while the artifact
+above was skipped or ejected and so has no record of its own. A `--prune` that leaves
+orphans in place counts them (`orphans_kept_by_prune`) and points at
+`phora list --orphans`.
+
+A target or source renamed in config takes over what its old name deployed at the same
+place, also when the path is respelled by case or through a symlink. Unchanged files are
+redeployed under the new name; a file you edited is a conflict that lists what changed.
+A file you ejected stays ejected under the new name, and the next `--prune` moves its
+record and its entry there.
+
+A symlinked directory you keep inside a target makes two paths one place. A removal
+follows such links before it deletes: a retiring file that a live artifact reaches by
+another path is that artifact's and stays.
 
 ### Conflicts
 
@@ -407,6 +442,13 @@ where an artifact wants to land, it prompts (on a TTY):
 Non-interactive runs skip such files unless `--force` is given. A locally modified
 artifact that upstream removed is kept the same way; see
 [Sync and update](#sync-and-update).
+
+Inside a copied directory, modified means anything phora did not put there: an edited
+or missing file, a file, symlink, directory, fifo or socket you added, or a symlink
+standing where a subdirectory was deployed. Before an update overwrites an artifact, and
+before a removal deletes one, phora reads the files and compares their hashes; an
+unchanged size and timestamp do not pass for an unchanged file. `phora list` and a sync
+with nothing to deploy compare size and timestamp first, and `phora verify` always hashes.
 
 ### Hooks
 
@@ -812,6 +854,12 @@ binding-scope rejection alongside `template` and `take`.
 nvim = { source = "dotfiles", take = ["nvim/**"], collapse = false }
 ```
 
+When a set changes shape between syncs (one directory ⇄ per-leaf), phora redeploys
+it under the new shape where the destination still holds what it deployed. A file
+edited since, or one phora did not deploy there, is a conflict (see
+[Conflicts](#conflicts)). Leaves that replace a directory symlink are written to a
+real directory in its place, never through the link.
+
 ### Source kinds
 
 A source declares its remote in exactly one kind — never more than one:
@@ -1013,19 +1061,25 @@ Two guardrails apply:
 
 Linked artifacts sit outside the integrity model: their registry record carries
 a `linked` marker and no per-file hashes. `phora verify` skips them, drift detection
-never reports them modified or foreign, `phora list` shows them as `linked`, and
-`phora rebuild-registry` reconstructs the marker without hashing. A link source is a
+never reports the content behind them modified, `phora list` shows them as `linked`, and
+`phora rebuild-registry` reconstructs the marker without hashing; a link such a record
+describes is re-pointed only while it still reaches the source. Sync compares the
+link itself with its record: a regular file, a directory, or a re-pointed symlink in
+its place is a conflict (see [Conflicts](#conflicts)), and a link recorded for a
+source path that has since moved is re-pointed at the new path. A link source is a
 live mirror: when a file or directory leaves its offer (deleted, renamed, or no
 longer included), every sync removes the managed symlink, dangling or not, forgets
 its record, prunes the directories it emptied, and reports the removal.
 `--prune` removes an orphaned linked artifact by deleting
-the symlink only, and only while it still points where phora pointed it. A regular
+the symlink only, and only while it still points where phora pointed it; a record
+written before v0.5.0 holds no target and vouches for a link that resolves inside its
+source's path. A regular
 file, directory, or re-pointed symlink in its place is preserved: sync refuses a
 dropped artifact until it is restored or ejected, and `--prune` keeps it (see
-[Sync and update](#sync-and-update)). If the working-tree target
-is deleted or renamed the link reads as missing and is redeployed on the next sync.
-Switching a source between `link` and `copy` replaces the destination on the next
-sync (symlink ⇄ materialized copy, with full integrity restored on `copy`). If a
+[Sync and update](#sync-and-update)). A link that is gone reads as missing and is
+redeployed on the next sync.
+Switching a source between `link` and `copy` replaces an unchanged destination on the
+next sync (symlink ⇄ materialized copy, with full integrity restored on `copy`). If a
 symlink cannot be created (e.g. on Windows without the privilege), phora warns,
 skips that artifact, and continues the rest of the sync.
 

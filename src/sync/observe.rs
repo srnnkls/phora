@@ -10,7 +10,8 @@ use crate::source::{
 };
 use crate::sync::inspect::inspect;
 use crate::sync::model::{
-    ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry, ObservedProjectState,
+    LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry,
+    ObservedProjectState,
 };
 use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
 
@@ -29,7 +30,7 @@ where
     let registry: &dyn StateStore = ctx.registry;
     let store: &dyn StateStore = ctx.registry;
     let mut observations: BTreeMap<ObservationKey, ObservedEntry<ArtifactRecord>> = BTreeMap::new();
-    let mut all_records: Option<Vec<ArtifactRecord>> = None;
+    let mut recorded = RecordedPlaces::default();
     let mut desired: Option<BTreeSet<ObservationKey>> = None;
     for (target_name, target) in &ctx.config.targets {
         let Some(target_projection) = projection
@@ -43,15 +44,12 @@ where
         target::walk_projection_target(run, target_projection, registry, |run, entry| {
             let mut observation = observe_entry(run, entry, registry, store, ctx.backend)?;
             if matches!(observation, ObservedArtifact::Foreign(_)) {
-                if all_records.is_none() {
-                    all_records = Some(ctx.records()?);
-                }
-                let records = all_records.as_deref().unwrap_or_default();
+                let candidates = recorded.at(ctx, entry.artifact_dst)?;
                 let desired =
                     desired.get_or_insert_with(|| super::reconcile::desired_keys(projection));
                 let binding = (run.target_name, entry.identity);
                 if let Some(adopted) =
-                    adopt_undesired_record(ctx, binding, entry, records, desired, store)?
+                    adopt_undesired_record(binding, entry, &candidates, desired, store)?
                 {
                     observation = adopted;
                 }
@@ -77,7 +75,7 @@ where
             Ok(false)
         })?;
     }
-    let list_all = || all_records.map_or_else(|| ctx.records(), Ok);
+    let list_all = || recorded.into_records().map_or_else(|| ctx.records(), Ok);
     let dropped = ctx
         .dropped
         .iter()
@@ -86,6 +84,7 @@ where
         .into_iter()
         .map(|record| (record, None));
     let live_paths = super::prune::live_paths_by_source(projection, ctx.config);
+    let live = super::prune::LiveArtifacts::from_projection(projection, ctx.config);
     for (record, dropped) in dropped.chain(pruned) {
         let triplet = (
             record.key.target.clone(),
@@ -95,7 +94,10 @@ where
         if observations.contains_key(&triplet) {
             continue;
         }
-        let condition = observe_orphan_condition(ctx, &record, &live_paths)?;
+        if retires_history(ctx, &record) && !super::prune::is_ejected(&record, registry)? {
+            continue;
+        }
+        let condition = observe_orphan_condition(ctx, &record, &live_paths, &live)?;
         observations.insert(
             triplet,
             ObservedEntry {
@@ -124,30 +126,25 @@ where
 {
     let mut retirements = Vec::new();
     for record in ctx.records()? {
-        if !record.history {
-            continue;
-        }
         let Some(target) = ctx.config.targets.get(&record.key.target) else {
             continue;
         };
-        let Some(binding) = target
-            .resolve_sources(ctx.parsed)
-            .into_iter()
-            .find(|binding| binding.identity == record.key.source && !binding.history)
-        else {
+        if !retires_history(ctx, &record) {
             continue;
-        };
+        }
         let path = super::prune::removal_destination(target, &record);
         let ejected = ctx.registry.ejections(&record.key.target)?;
         let observation = inspect(
             &path,
-            binding.identity,
+            &record.key.source,
             &record.commit,
             &ejected,
             ctx.registry,
             &record.key,
             None,
         )?;
+        let observation = super::inspect::with_content_proof(observation, &path)?;
+        let observation = flag_bare_checkout_directories(observation, &path, ctx.backend)?;
         retirements.push(ObservedEntry {
             target: record.key.target.clone(),
             source: record.key.source.clone(),
@@ -158,12 +155,31 @@ where
     Ok(retirements)
 }
 
-/// An orphan under a live destination is only released, never deleted, so its content is not
-/// compared; any other orphan reports how its deployed artifact changed since phora recorded it.
+/// Whether `record` is a history deployment whose binding still stands without history; its
+/// retirement, not a removal, decides what happens to it.
+fn retires_history<R>(ctx: &DeployAll<'_, R>, record: &ArtifactRecord) -> bool {
+    record.history
+        && ctx
+            .config
+            .targets
+            .get(&record.key.target)
+            .is_some_and(|target| {
+                target
+                    .resolve_sources(ctx.parsed)
+                    .into_iter()
+                    .any(|binding| binding.identity == record.key.source && !binding.history)
+            })
+}
+
+/// A retiring copy is compared entry by entry, also under a live destination. A link there is
+/// only released, never deleted, so it is not compared; a history deployment, which loses its
+/// Git metadata even there, and any other link report how the artifact changed since phora
+/// recorded it.
 fn observe_orphan_condition<R>(
     ctx: &DeployAll<'_, R>,
     record: &ArtifactRecord,
     live_paths: &super::prune::LivePathsBySource,
+    live: &super::prune::LiveArtifacts,
 ) -> Result<ManagedCondition>
 where
     R: StateStore,
@@ -174,12 +190,26 @@ where
     let Ok(Some(path)) = super::prune::locate_removal(ctx.config, record, ctx.protected) else {
         return Ok(ManagedCondition::Clean);
     };
-    if super::prune::overlaps_any_live_path(&path, live_paths) {
+    if !record.linked && !record.history {
+        let base = super::prune::deploy_root(ctx.config, record);
+        let change = super::prune::retiring_copy_change(record, &path, base.as_deref(), live)?;
+        return Ok(change.map_or(ManagedCondition::Clean, ManagedCondition::from));
+    }
+    if !record.history && super::prune::overlaps_any_live_path(&path, live_paths) {
         return Ok(ManagedCondition::Clean);
     }
+    let source_root = ctx.remotes.get(record.source_name()).map(Path::new);
     Ok(
-        super::prune::detect_local_change(record, &path, ctx.registry)?
-            .map_or(ManagedCondition::Clean, ManagedCondition::from),
+        match super::prune::detect_local_change(record, &path, source_root, ctx.registry)? {
+            Some(change) => change.into(),
+            None if record.provenance == crate::sync::state::Provenance::Rebuilt
+                && !record.linked
+                && std::fs::symlink_metadata(&path).is_ok() =>
+            {
+                ManagedCondition::Unproven
+            }
+            None => ManagedCondition::Clean,
+        },
     )
 }
 
@@ -196,49 +226,106 @@ fn registry_only_records(
         .collect())
 }
 
-fn adopt_undesired_record<R>(
-    ctx: &DeployAll<'_, R>,
-    (target_name, identity): (&str, &str),
-    entry: &ArtifactEntry<'_>,
-    records: &[ArtifactRecord],
-    desired: &BTreeSet<ObservationKey>,
-    store: &dyn StateStore,
-) -> Result<Option<ObservedArtifact<ArtifactRecord>>>
-where
-    R: StateStore,
-{
-    let destination: PathBuf = entry.artifact_dst.components().collect();
-    for orphan in records.iter().filter(|record| {
-        !record.history
-            && (record.key.target.as_str(), record.key.source.as_str()) != (target_name, identity)
-            && !desired.contains(&(
-                record.key.target.clone(),
-                record.key.source.clone(),
-                record.key.artifact.clone(),
-            ))
-            && recorded_destination(ctx, record).as_ref() == Some(&destination)
-    }) {
-        if orphan_matches_destination(orphan, entry, store)? {
-            return Ok(Some(ObservedArtifact::Managed(ManagedArtifact {
-                record: orphan.clone(),
-                condition: ManagedCondition::Outdated,
-                overlay_stale: false,
-                dropped: None,
-            })));
-        }
-    }
-    Ok(None)
+/// Every record beside the physical place of its recorded destination, read when the first
+/// foreign destination asks which records sat there.
+#[derive(Default)]
+struct RecordedPlaces {
+    read: Option<(Vec<ArtifactRecord>, Vec<Option<PathBuf>>)>,
+    identities: super::confine::EntryIdentities,
 }
 
-fn orphan_matches_destination(
+impl RecordedPlaces {
+    /// The records whose recorded destination is physically `path`.
+    fn at<R: StateStore>(
+        &mut self,
+        ctx: &DeployAll<'_, R>,
+        path: &Path,
+    ) -> Result<Vec<&ArtifactRecord>> {
+        let Self { read, identities } = self;
+        let (records, places) = if let Some(read) = read {
+            read
+        } else {
+            let records = ctx.records()?;
+            let places = records
+                .iter()
+                .map(|record| recorded_destination(ctx, record).map(|at| identities.of(&at)))
+                .collect();
+            read.insert((records, places))
+        };
+        let place = identities.of(path);
+        Ok(records
+            .iter()
+            .zip(places.iter())
+            .filter(|(_, recorded)| recorded.as_ref() == Some(&place))
+            .map(|(record, _)| record)
+            .collect())
+    }
+
+    fn into_records(self) -> Option<Vec<ArtifactRecord>> {
+        self.read.map(|(records, _)| records)
+    }
+}
+
+/// The prior state a desired artifact takes from a record of another binding: `at_destination`
+/// holds the records whose recorded destination is physically the artifact's own. A record the
+/// user ejected keeps the destination released under the artifact's own key.
+fn adopt_undesired_record(
+    (target_name, identity): (&str, &str),
+    entry: &ArtifactEntry<'_>,
+    at_destination: &[&ArtifactRecord],
+    desired: &BTreeSet<ObservationKey>,
+    store: &dyn StateStore,
+) -> Result<Option<ObservedArtifact<ArtifactRecord>>> {
+    let managed = |orphan: &ArtifactRecord, condition| {
+        ObservedArtifact::Managed(ManagedArtifact {
+            record: orphan.clone(),
+            condition,
+            overlay_stale: false,
+            dropped: None,
+        })
+    };
+    let retiring: Vec<&ArtifactRecord> = at_destination
+        .iter()
+        .copied()
+        .filter(|record| {
+            (record.key.target.as_str(), record.key.source.as_str()) != (target_name, identity)
+                && !desired.contains(&(
+                    record.key.target.clone(),
+                    record.key.source.clone(),
+                    record.key.artifact.clone(),
+                ))
+        })
+        .collect();
+    for record in &retiring {
+        if super::prune::is_ejected(record, store)? {
+            return Ok(Some(ObservedArtifact::Ejected));
+        }
+    }
+    let mut edited = None;
+    for orphan in retiring.into_iter().filter(|record| !record.history) {
+        match orphan_condition_at_destination(orphan, entry, store)? {
+            Some(ManagedCondition::Outdated) => {
+                return Ok(Some(managed(orphan, ManagedCondition::Outdated)));
+            }
+            Some(condition) if edited.is_none() => edited = Some(managed(orphan, condition)),
+            _ => {}
+        }
+    }
+    Ok(edited)
+}
+
+/// How the destination compares with what `orphan` recorded there: `Outdated` while it still
+/// holds that deployment, `Modified` once its files were edited, `None` for anything else.
+fn orphan_condition_at_destination(
     orphan: &ArtifactRecord,
     entry: &ArtifactEntry<'_>,
     store: &dyn StateStore,
-) -> Result<bool> {
+) -> Result<Option<ManagedCondition>> {
     if orphan.linked {
-        return Ok(entry.source.deploy_mode() == DeployMode::Link
+        let linked = entry.source.deploy_mode() == DeployMode::Link
             && std::fs::read_link(entry.artifact_dst)
-                .is_ok_and(|link| link == target::link_target(entry)));
+                .is_ok_and(|link| link == target::link_target(entry));
+        return Ok(linked.then_some(ManagedCondition::Outdated));
     }
     let observation = inspect(
         entry.artifact_dst,
@@ -249,15 +336,21 @@ fn orphan_matches_destination(
         &orphan.key,
         None,
     )?;
-    Ok(matches!(
-        observation,
+    let observation = super::inspect::with_content_proof(observation, entry.artifact_dst)?;
+    Ok(match observation {
         ObservedArtifact::Managed(ManagedArtifact {
-            condition: ManagedCondition::Clean
+            condition:
+                ManagedCondition::Clean
                 | ManagedCondition::MetadataChangedButContentClean { .. }
                 | ManagedCondition::Outdated,
             ..
-        })
-    ))
+        }) => Some(ManagedCondition::Outdated),
+        ObservedArtifact::Managed(ManagedArtifact {
+            condition: condition @ ManagedCondition::Modified { .. },
+            ..
+        }) => Some(condition),
+        _ => None,
+    })
 }
 
 fn recorded_destination<R>(ctx: &DeployAll<'_, R>, record: &ArtifactRecord) -> Option<PathBuf> {
@@ -293,8 +386,205 @@ fn observe_entry(
         &key,
         vars_digest.as_deref(),
     )?;
+    let observation = match entry.link_above {
+        Some(link) if !matches!(observation, ObservedArtifact::Ejected) => {
+            observe_below_recorded_link(link, entry)
+        }
+        _ => observe_recorded_link(observation, entry, store, &key)?,
+    };
     let observation = absorb_mode_transition(observation, entry.mode_transition);
+    let observation = prove_before_overwrite(observation, entry, &key)?;
+    let observation = match &observation {
+        ObservedArtifact::Managed(managed) if managed.record.key == key => {
+            flag_bare_checkout_directories(observation, entry.artifact_dst, backend)?
+        }
+        _ => observation,
+    };
     observe_overlay(backend, entry, observation)
+}
+
+/// The directories a checkout of `record` holds a submodule at; `None` when `record` is no
+/// history deployment or its mirror cannot say.
+pub(super) fn checkout_gitlinks(
+    record: &ArtifactRecord,
+    backend: &dyn SourceStore,
+) -> Result<Option<Vec<PathBuf>>> {
+    let Some((address, _)) = history_address(record)? else {
+        return Ok(None);
+    };
+    let source = crate::source::SourceName::trusted(record.source.clone());
+    let Ok(guard) = backend.lock_worktree_mirror_at(&source, &address) else {
+        return Ok(None);
+    };
+    let Ok(commit) = record.commit.parse() else {
+        return Ok(None);
+    };
+    Ok(guard.gitlink_directories(&commit).ok())
+}
+
+/// A directory a user added to a history checkout at `root` holds no listed file, and neither
+/// does the empty directory Git leaves for a submodule. The mirror tells the two apart: what is
+/// not a submodule's is a local change, which the swap of an update would delete.
+fn flag_bare_checkout_directories(
+    observation: ObservedArtifact<ArtifactRecord>,
+    root: &Path,
+    backend: &dyn SourceStore,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let ObservedArtifact::Managed(mut managed) = observation else {
+        return Ok(observation);
+    };
+    let unchanged = matches!(
+        managed.condition,
+        ManagedCondition::Clean
+            | ManagedCondition::MetadataChangedButContentClean { .. }
+            | ManagedCondition::Outdated
+    );
+    if unchanged && managed.record.history && !managed.record.linked {
+        let listed = managed
+            .record
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        let is_directory = |path: &PathBuf| {
+            std::fs::symlink_metadata(root.join(path)).is_ok_and(|entry| entry.is_dir())
+        };
+        let mut bare: Vec<PathBuf> = super::directories::unlisted_entries(
+            root,
+            &listed,
+            Some(&BTreeSet::new()),
+            Some(Path::new(".git")),
+        )?
+        .into_iter()
+        .filter(is_directory)
+        .collect();
+        if !bare.is_empty()
+            && let Some(gitlinks) = checkout_gitlinks(&managed.record, backend)?
+        {
+            bare.retain(|dir| !gitlinks.iter().any(|gitlink| gitlink.starts_with(dir)));
+            if !bare.is_empty() {
+                managed.condition = ManagedCondition::Modified { changed: bare };
+            }
+        }
+    }
+    Ok(ObservedArtifact::Managed(managed))
+}
+
+/// An outdated copy under its own record is overwritten without a question, so its files are
+/// read first: one edited at equal length within the staging second is a local change.
+fn prove_before_overwrite(
+    observation: ObservedArtifact<ArtifactRecord>,
+    entry: &ArtifactEntry<'_>,
+    key: &ArtifactKey,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    match &observation {
+        ObservedArtifact::Managed(managed)
+            if managed.condition == ManagedCondition::Outdated && managed.record.key == *key =>
+        {
+            super::inspect::with_content_proof(observation, entry.artifact_dst)
+        }
+        _ => Ok(observation),
+    }
+}
+
+/// A destination below a directory link phora deployed holds the link's source, so it is
+/// redeployed in place of the link; below a link changed since, it is not phora's to replace.
+fn observe_below_recorded_link(
+    link: &target::RecordedLinkAbove,
+    entry: &ArtifactEntry<'_>,
+) -> ObservedArtifact<ArtifactRecord> {
+    if !link.is_unchanged() {
+        return ObservedArtifact::Foreign(entry.artifact_dst.to_path_buf());
+    }
+    ObservedArtifact::Managed(ManagedArtifact {
+        record: link.record.clone(),
+        condition: ManagedCondition::Outdated,
+        overlay_stale: false,
+        dropped: None,
+    })
+}
+
+/// Compares a linked record with the entry at its path, never with what that entry reaches:
+/// absent, replaced, re-pointed, recorded for another source path, or as deployed. A record
+/// without a target holds the link a link deploy would write, in any spelling of that place,
+/// also once its source deploys copies.
+fn observe_recorded_link(
+    observation: ObservedArtifact<ArtifactRecord>,
+    entry: &ArtifactEntry<'_>,
+    store: &dyn StateStore,
+    key: &ArtifactKey,
+) -> Result<ObservedArtifact<ArtifactRecord>> {
+    let record = match observation {
+        ObservedArtifact::Managed(ManagedArtifact {
+            record,
+            condition: ManagedCondition::Linked,
+            ..
+        }) => record,
+        ObservedArtifact::Missing => match store.artifact(key)? {
+            Some(record) if record.linked => record,
+            _ => return Ok(ObservedArtifact::Missing),
+        },
+        other => return Ok(other),
+    };
+    let metadata = match std::fs::symlink_metadata(entry.artifact_dst) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ObservedArtifact::Missing);
+        }
+        Err(error) => {
+            return Err(Error::Sync(format!(
+                "stat {}: {error}",
+                entry.artifact_dst.display()
+            )));
+        }
+    };
+    let desired =
+        (entry.source.deploy_mode() == DeployMode::Link).then(|| target::link_target(entry));
+    let recorded = record.link_target.as_deref().map(Path::new);
+    let deployed = recorded.or(desired.as_deref());
+    let condition = match super::inspect::link_change(entry.artifact_dst, &metadata, deployed) {
+        Some(LocalChange::Repointed)
+            if recorded.is_none() && reaches(entry.artifact_dst, desired.as_deref()) =>
+        {
+            ManagedCondition::Linked
+        }
+        Some(change) => ManagedCondition::from(change),
+        None if deployed.is_none()
+            && !reaches(entry.artifact_dst, Some(&target::link_target(entry))) =>
+        {
+            ManagedCondition::Repointed
+        }
+        None if desired
+            .as_deref()
+            .is_some_and(|desired| deployed != Some(desired)) =>
+        {
+            if record.provenance == crate::sync::state::Provenance::Rebuilt
+                && !reaches(entry.artifact_dst, desired.as_deref())
+            {
+                ManagedCondition::Repointed
+            } else {
+                ManagedCondition::Outdated
+            }
+        }
+        None => ManagedCondition::Linked,
+    };
+    Ok(ObservedArtifact::Managed(ManagedArtifact {
+        record,
+        condition,
+        overlay_stale: false,
+        dropped: None,
+    }))
+}
+
+/// Whether the link at `path` resolves to the place `target` names, however either is spelled.
+fn reaches(path: &Path, target: Option<&Path>) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    match (path.canonicalize(), target.canonicalize()) {
+        (Ok(reached), Ok(expected)) => reached == expected,
+        _ => false,
+    }
 }
 
 fn observe_overlay(

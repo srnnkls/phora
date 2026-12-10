@@ -11,8 +11,8 @@ pub mod locking;
 pub(crate) use durable::fsync_barrier;
 pub use file::{
     ArtifactKey, ArtifactRecord, DirectoryStamp, Ejection, FileStateStore, HookState,
-    ManifestEntryKind, ManifestFile, NewArtifactRecord, NewHistoryRecord, RecordKind, ScannedFile,
-    StateError, ejected_index, readonly_root_error,
+    ManifestEntryKind, ManifestFile, NewArtifactRecord, NewHistoryRecord, Provenance, RecordKind,
+    ScannedFile, StateError, ejected_index, readonly_root_error,
 };
 pub use lifecycle::{Reason, SweepInput};
 pub use locking::StateLock;

@@ -53,6 +53,8 @@ pub enum ManagedCondition {
     Replaced,
     /// A recorded link that now points somewhere other than its recorded target.
     Repointed,
+    /// A deployment only a rebuilt record vouches for.
+    Unproven,
 }
 
 /// What kind of conflict surfaced at an artifact destination.
@@ -65,9 +67,13 @@ pub enum ConflictKind {
 /// How a deployed artifact phora was about to remove differs from what phora deployed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalChange {
-    Modified { changed: Vec<PathBuf> },
+    Modified {
+        changed: Vec<PathBuf>,
+    },
     Replaced,
     Repointed,
+    /// Its record was rebuilt from disk, so nothing shows phora deployed it.
+    Unproven,
 }
 
 impl ManagedCondition {
@@ -80,6 +86,7 @@ impl ManagedCondition {
             }),
             Self::Replaced => Some(LocalChange::Replaced),
             Self::Repointed => Some(LocalChange::Repointed),
+            Self::Unproven => Some(LocalChange::Unproven),
             Self::Clean
             | Self::MetadataChangedButContentClean { .. }
             | Self::Outdated
@@ -94,6 +101,7 @@ impl From<LocalChange> for ManagedCondition {
             LocalChange::Modified { changed } => Self::Modified { changed },
             LocalChange::Replaced => Self::Replaced,
             LocalChange::Repointed => Self::Repointed,
+            LocalChange::Unproven => Self::Unproven,
         }
     }
 }
@@ -105,7 +113,7 @@ impl LocalChange {
             Self::Modified { changed } => ConflictKind::Modified {
                 changed: changed.clone(),
             },
-            Self::Replaced | Self::Repointed => ConflictKind::Foreign,
+            Self::Replaced | Self::Repointed | Self::Unproven => ConflictKind::Foreign,
         }
     }
 }

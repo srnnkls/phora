@@ -223,6 +223,7 @@ pub(super) fn walk_projection_target(
 ) -> Result<bool> {
     let layout = run.target.layout();
     let ejected = registry.ejections(run.target_name)?;
+    let mut recorded_links = None;
     let mut had_failures = false;
 
     let template_opt_ins: BTreeMap<String, TemplateOptIn> = run
@@ -261,6 +262,8 @@ pub(super) fn walk_projection_target(
             safe_relpath(key).map_err(|_| unsafe_dest_diagnostic(key))?;
             let deploy_dst = run.target.expanded_path().join(item.destination.as_str());
             let artifact_dst = run.confined(&deploy_dst, source.deploy_mode())?;
+            let link_above =
+                recorded_link_above(&run, &artifact_dst, registry, &mut recorded_links)?;
             let dst_is_symlink = is_symlink(&artifact_dst);
             let mode_transition = match source.deploy_mode() {
                 DeployMode::Link => artifact_dst.exists() && !dst_is_symlink,
@@ -277,6 +280,7 @@ pub(super) fn walk_projection_target(
                 artifact_dst: &artifact_dst,
                 layout: layout.clone(),
                 ejected: &ejected,
+                link_above: link_above.as_ref(),
                 mode_transition,
                 template_opt_in,
             };
@@ -609,32 +613,39 @@ fn apply_reconciled(
     }
 
     let deploy_root = run.target.deploy_root();
-    let deploy = |key: ArtifactKey, events: &mut SyncEvents| match entry.source.deploy_mode() {
-        DeployMode::Link => deploy_link(registry, journal, entry, key, deploy_root.clone()),
-        DeployMode::Copy => deploy_one(
-            backend,
-            registry,
-            journal,
-            DeployContext {
-                deploy_root: deploy_root.clone(),
-                layout: entry.layout.clone(),
-                source: entry.source,
-                underlying_source: entry.underlying_source,
-                root: entry.source.offer().root(),
-                commit: entry.commit,
-                resolved: entry.resolved,
-                artifact: entry.item,
-                target: projection,
-                kind: entry.record_kind(),
-                artifact_dst: entry.artifact_dst,
-                key,
-                template_opt_in: entry.template_opt_in,
-                vars: run.vars,
-                confine_anchor: run.target.confine.as_deref(),
-                content_store: run.content_store,
-                events,
-            },
-        ),
+    let overwrites = matches!(
+        change,
+        Some(SyncChange::Overwrite { .. } | SyncChange::Conflict { .. })
+    );
+    let deploy = |key: ArtifactKey, events: &mut SyncEvents| {
+        remove_recorded_link_above(entry, overwrites, registry)?;
+        match entry.source.deploy_mode() {
+            DeployMode::Link => deploy_link(registry, journal, entry, key, deploy_root.clone()),
+            DeployMode::Copy => deploy_one(
+                backend,
+                registry,
+                journal,
+                DeployContext {
+                    deploy_root: deploy_root.clone(),
+                    layout: entry.layout.clone(),
+                    source: entry.source,
+                    underlying_source: entry.underlying_source,
+                    root: entry.source.offer().root(),
+                    commit: entry.commit,
+                    resolved: entry.resolved,
+                    artifact: entry.item,
+                    target: projection,
+                    kind: entry.record_kind(),
+                    artifact_dst: entry.artifact_dst,
+                    key,
+                    template_opt_in: entry.template_opt_in,
+                    vars: run.vars,
+                    confine_anchor: run.target.confine.as_deref(),
+                    content_store: run.content_store,
+                    events,
+                },
+            ),
+        }
     };
 
     match change {
@@ -881,6 +892,104 @@ fn apply_resolution(
     }
 }
 
+/// A directory link phora recorded on the way from the target root down to `dst`.
+pub(super) struct RecordedLinkAbove {
+    pub(super) path: PathBuf,
+    pub(super) record: ArtifactRecord,
+    metadata: std::fs::Metadata,
+}
+
+impl RecordedLinkAbove {
+    /// Whether the link still reads as phora deployed it.
+    pub(super) fn is_unchanged(&self) -> bool {
+        let recorded = self.record.link_target.as_deref().map(Path::new);
+        super::inspect::link_change(&self.path, &self.metadata, recorded).is_none()
+    }
+}
+
+/// Finds the first symlink above `dst` inside the target root that a linked record names.
+/// Everything reached below it is the link's source, not a deployment. `recorded` holds the
+/// registry's linked records by path once the first symlink is met.
+fn recorded_link_above(
+    run: &TargetRun<'_>,
+    dst: &Path,
+    registry: &dyn StateStore,
+    recorded: &mut Option<Vec<(PathBuf, ArtifactRecord)>>,
+) -> Result<Option<RecordedLinkAbove>> {
+    let root: PathBuf = run.target.expanded_path().components().collect();
+    let dst: PathBuf = dst.components().collect();
+    let Some(below_root) = dst.strip_prefix(&root).ok().and_then(Path::parent) else {
+        return Ok(None);
+    };
+    let mut path = root.clone();
+    for component in below_root.components() {
+        path.push(component);
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            return Ok(None);
+        };
+        if !metadata.file_type().is_symlink() {
+            continue;
+        }
+        if recorded.is_none() {
+            *recorded = Some(recorded_links(run, registry)?);
+        }
+        let record = recorded
+            .iter()
+            .flatten()
+            .find(|(recorded, _)| *recorded == path)
+            .map(|(_, record)| record.clone());
+        return Ok(record.map(|record| RecordedLinkAbove {
+            path,
+            record,
+            metadata,
+        }));
+    }
+    Ok(None)
+}
+
+fn recorded_links(
+    run: &TargetRun<'_>,
+    registry: &dyn StateStore,
+) -> Result<Vec<(PathBuf, ArtifactRecord)>> {
+    Ok(registry
+        .all_artifacts()?
+        .into_iter()
+        .filter(|record| record.linked)
+        .filter_map(|record| {
+            let path = if record.key.target == run.target_name {
+                Some(super::prune::removal_destination(run.target, &record))
+            } else {
+                super::prune::orphan_artifact_path(&record)
+            };
+            Some((path?.components().collect(), record))
+        })
+        .collect())
+}
+
+/// Removes the directory link phora recorded above the entry's destination and forgets its
+/// record, so the deploy below never writes into the link's source. A link that no longer reads
+/// as recorded goes only with an overwrite.
+fn remove_recorded_link_above(
+    entry: &ArtifactEntry<'_>,
+    overwrites: bool,
+    registry: &dyn StateStore,
+) -> Result<()> {
+    let Some(link) = entry.link_above else {
+        return Ok(());
+    };
+    if !overwrites && !link.is_unchanged() {
+        return Err(Error::Sync(format!(
+            "{} is below {}, a link phora deployed that now points elsewhere",
+            entry.artifact_dst.display(),
+            link.path.display()
+        )));
+    }
+    std::fs::remove_file(&link.path)
+        .map_err(|error| Error::Sync(format!("remove link {}: {error}", link.path.display())))?;
+    registry.remove_artifact(&link.record.key)?;
+    Ok(())
+}
+
 /// Only adoption observes a destination under another binding's record.
 fn release_adopted_record(
     observed: &ObservationIndex<'_>,
@@ -933,6 +1042,7 @@ pub(super) struct ArtifactEntry<'a> {
     pub(super) artifact_dst: &'a Path,
     pub(super) layout: LayoutConfig,
     pub(super) ejected: &'a [Ejection],
+    pub(super) link_above: Option<&'a RecordedLinkAbove>,
     pub(super) mode_transition: bool,
     pub(super) template_opt_in: &'a TemplateOptIn,
 }
@@ -1390,6 +1500,7 @@ fn deploy_link(
         deploy_root: Some(deploy_root),
         layout_separator: entry.layout.persisted_separator(),
         link_target: Some(target.to_string_lossy().into_owned()),
+        provenance: crate::sync::state::Provenance::Deployed,
     };
     let staging_base = target_parent(entry.artifact_dst).join(".phora-stage");
     link_artifact(
@@ -1655,6 +1766,7 @@ mod kind_aware_layout_tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         }
     }
 
@@ -1818,6 +1930,7 @@ mod kind_aware_layout_tests {
             deploy_root: None,
             layout_separator: None,
             link_target: None,
+            provenance: crate::sync::state::Provenance::Deployed,
         };
 
         let base = record_manifest_base(&target, &rec);
