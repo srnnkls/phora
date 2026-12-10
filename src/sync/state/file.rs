@@ -331,80 +331,94 @@ struct FileVersion {
     device: u64,
     inode: u64,
     size: u64,
-    modified: Option<std::time::SystemTime>,
-    /// Seconds and nanoseconds of the last status change, which a write in place moves too.
-    changed: (i64, i64),
+    modified: std::time::SystemTime,
+    /// The last status change, which a write in place moves too.
+    changed: std::time::SystemTime,
 }
 
 impl FileVersion {
-    /// Without a file identity a same-size rewrite within the clock's resolution would pass
-    /// for the version already parsed, so only a platform that names the file is trusted.
-    const IDENTIFIES: bool = cfg!(unix);
+    /// File systems stamp as coarsely as this (HFS+ one second, FAT two). A file stamped within
+    /// it of a stat can change again with nothing in the stat to show for it.
+    const TIMESTAMP_GRANULARITY: std::time::Duration = std::time::Duration::from_secs(2);
 
-    fn of(meta: &std::fs::Metadata) -> Self {
+    /// `None` where the platform does not name a file: size and time alone would let a
+    /// same-size rewrite pass for the version already parsed.
+    fn of(meta: &std::fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
-        let (device, inode, changed) = {
+        {
             use std::os::unix::fs::MetadataExt as _;
-            (meta.dev(), meta.ino(), (meta.ctime(), meta.ctime_nsec()))
-        };
+            let changed = std::time::UNIX_EPOCH
+                + std::time::Duration::new(
+                    u64::try_from(meta.ctime()).ok()?,
+                    u32::try_from(meta.ctime_nsec()).ok()?,
+                );
+            Some(Self {
+                device: meta.dev(),
+                inode: meta.ino(),
+                size: meta.len(),
+                modified: meta.modified().ok()?,
+                changed,
+            })
+        }
         #[cfg(not(unix))]
-        let (device, inode, changed) = (0, 0, (0, 0));
-        Self {
-            device,
-            inode,
-            size: meta.len(),
-            modified: meta.modified().ok(),
-            changed,
+        {
+            let _ = meta;
+            None
         }
     }
+
+    /// Whether a stat taken at `seen` is the last word on this version: the file was last
+    /// touched long enough before it that a later change must move a timestamp.
+    fn settled_at(&self, seen: std::time::SystemTime) -> bool {
+        self.modified.max(self.changed) + Self::TIMESTAMP_GRANULARITY <= seen
+    }
+}
+
+/// A record as parsed, the version of its file, and when that version was seen.
+struct ParsedRecord {
+    version: FileVersion,
+    seen: std::time::SystemTime,
+    record: ArtifactRecord,
 }
 
 /// Record files as last parsed. A sync asks for the same record several times; one stat answers
-/// whether the parse still stands.
+/// whether the parse still stands. Nothing is dropped on a write: the next stat sees another
+/// file, or one too fresh to be trusted.
 #[derive(Default)]
 struct RecordCache {
-    parsed: std::sync::Mutex<std::collections::HashMap<PathBuf, (FileVersion, ArtifactRecord)>>,
+    parsed: std::sync::Mutex<std::collections::HashMap<PathBuf, ParsedRecord>>,
 }
 
 impl RecordCache {
-    /// The record at `path`, `None` while nothing is there.
+    /// The record at `path`, `None` while nothing is there to stat.
     fn read(&self, path: &Path) -> Result<Option<ArtifactRecord>> {
-        let meta = match std::fs::metadata(path) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.forget(path);
-                return Ok(None);
-            }
-            Err(e) => {
-                return Err(StateError::StateStore(format!(
-                    "stat record {}: {e}",
-                    path.display()
-                )));
-            }
+        let seen = std::time::SystemTime::now();
+        let Ok(meta) = std::fs::metadata(path) else {
+            self.lock().remove(path);
+            return Ok(None);
         };
-        if !FileVersion::IDENTIFIES {
+        let Some(version) = FileVersion::of(&meta) else {
             return read_record(path).map(Some);
-        }
-        let version = FileVersion::of(&meta);
-        if let Some((parsed_at, record)) = self.lock().get(path)
-            && *parsed_at == version
+        };
+        if let Some(parsed) = self.lock().get(path)
+            && parsed.version == version
+            && version.settled_at(parsed.seen)
         {
-            return Ok(Some(record.clone()));
+            return Ok(Some(parsed.record.clone()));
         }
         let record = read_record(path)?;
-        self.lock()
-            .insert(path.to_path_buf(), (version, record.clone()));
+        self.lock().insert(
+            path.to_path_buf(),
+            ParsedRecord {
+                version,
+                seen,
+                record: record.clone(),
+            },
+        );
         Ok(Some(record))
     }
 
-    fn forget(&self, path: &Path) {
-        self.lock().remove(path);
-    }
-
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<PathBuf, (FileVersion, ArtifactRecord)>>
-    {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<PathBuf, ParsedRecord>> {
         self.parsed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -648,7 +662,10 @@ fn collect_records(
     out: &mut Vec<ArtifactRecord>,
 ) -> Result<()> {
     walk_record_files(artifacts_dir, &mut |path| {
-        out.extend(cache.read(path)?);
+        out.push(match cache.read(path)? {
+            Some(record) => record,
+            None => read_record(path)?,
+        });
         Ok(ControlFlow::Continue(()))
     })
     .map(|_| ())
@@ -726,7 +743,6 @@ impl StateStore for FileStateStore {
         let path = self.record_path(&record.key);
         let serialized = toml::to_string(record)
             .map_err(|e| StateError::StateStore(format!("serialize record: {e}")))?;
-        self.records.forget(&path);
         atomic_write(&path, &serialized)
     }
 
@@ -749,7 +765,6 @@ impl StateStore for FileStateStore {
             if same_device {
                 let serialized = toml::to_string(record)
                     .map_err(|e| StateError::StateStore(format!("serialize record: {e}")))?;
-                self.records.forget(&path);
                 return atomic_write_with(&path, &serialized, super::sync_to_device);
             }
         }
@@ -760,7 +775,6 @@ impl StateStore for FileStateStore {
 
     fn remove_artifact(&self, key: &ArtifactKey) -> Result<()> {
         let path = self.record_path(key);
-        self.records.forget(&path);
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -867,6 +881,46 @@ mod tests {
     }
 
     #[test]
+    fn a_file_version_is_trusted_only_once_it_is_older_than_the_timestamp_granularity() {
+        let dir = TempDir::new().expect("state");
+        let file = dir.path().join("record");
+        std::fs::write(&file, "x").expect("write");
+        let version = FileVersion::of(&std::fs::metadata(&file).expect("stat")).expect("version");
+        let touched = version.modified.max(version.changed);
+
+        assert!(!version.settled_at(touched));
+        assert!(!version.settled_at(touched + Duration::from_millis(1999)));
+        assert!(version.settled_at(touched + FileVersion::TIMESTAMP_GRANULARITY));
+    }
+
+    #[test]
+    fn a_settled_record_is_served_as_parsed_and_an_unsettled_one_is_read() {
+        let dir = TempDir::new().expect("state");
+        let store = FileStateStore::open(dir.path().to_path_buf()).expect("store");
+        let first = committed("0000001");
+        store.put_artifact(&first).expect("put");
+        let path = store.record_path(&first.key);
+        let version = FileVersion::of(&std::fs::metadata(&path).expect("stat")).expect("version");
+        let stale = committed("0000002");
+        let parsed = |seen| ParsedRecord {
+            version,
+            seen,
+            record: stale.clone(),
+        };
+
+        let fresh = version.modified.max(version.changed);
+        store.records.lock().insert(path.clone(), parsed(fresh));
+        assert_eq!(
+            store.artifact(&first.key).expect("read"),
+            Some(first.clone())
+        );
+
+        let settled = fresh + FileVersion::TIMESTAMP_GRANULARITY;
+        store.records.lock().insert(path, parsed(settled));
+        assert_eq!(store.artifact(&first.key).expect("read"), Some(stale));
+    }
+
+    #[test]
     fn a_record_replaced_behind_the_store_is_read_again() {
         let dir = TempDir::new().expect("state");
         let store = FileStateStore::open(dir.path().to_path_buf()).expect("store");
@@ -884,6 +938,10 @@ mod tests {
         assert_eq!(
             store.artifact(&first.key).expect("read"),
             Some(second.clone())
+        );
+        assert_eq!(
+            store.target_artifacts("t").expect("list"),
+            vec![second.clone()]
         );
         assert_eq!(store.all_artifacts().expect("list"), vec![second]);
 
