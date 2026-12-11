@@ -7,7 +7,6 @@ let loqui = import loqui in
   },
 }
 & loqui.common
-& loqui.forge
 & {
   license = {
     holder = "Sören Nikolaus",

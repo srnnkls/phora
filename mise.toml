@@ -11,7 +11,6 @@ release-plz = "0.3.159"
 jactionlint = "2.7.0"
 shellcheck = "0.11.0"
 uv = "0.13.9"
-yq = "4.54.3"
 
 [tasks.build]
 run = "cargo build"
@@ -65,14 +64,6 @@ run = "bash .loqui/replay-ci.sh"
 [tasks."loqui:fix"]
 description = "Apply loqui formatters and fixers"
 run = "hk fix --all"
-
-[tasks."loqui:gate-job"]
-description = "Fail unless one workflow job reports each check the ruleset requires and gates its workflow"
-run = "uv run --quiet --script .loqui/forge/github.py check .github/rulesets/loqui-gate.json"
-
-[tasks."loqui:protect"]
-description = "Create or update the repository ruleset that requires the loqui-gate check, and let workflows open pull requests"
-run = "uv run --quiet --script .loqui/forge/github.py apply .github/rulesets/loqui-gate.json"
 
 [tasks."loqui:update"]
 description = "Move the loqui packages to their latest commit, then gate"
