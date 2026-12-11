@@ -1078,15 +1078,16 @@ longer included), every sync removes the managed symlink, dangling or not, forge
 its record, prunes the directories it emptied, and reports the removal.
 `--prune` removes an orphaned linked artifact by deleting
 the symlink only, and only while it still points where phora pointed it; a record
-written before v0.5.0 holds no target and vouches for a link that resolves inside its
+written before v0.5.0 holds no target, and one `phora rebuild-registry` wrote holds
+only what the disk showed, so either vouches for a link that points inside its
 source's path. A regular
 file, directory, or re-pointed symlink in place of a dropped artifact is preserved as
 a conflict of that artifact while the rest of the sync proceeds; `--prune` keeps it,
 and `--force` or `phora eject` resolves it (see [Sync and update](#sync-and-update)).
 A dropped artifact whose link is already gone loses its record. A link that is gone
 while its artifact is still offered reads as missing and is redeployed on the next
-sync. A link that still reads what phora recorded moves with its file to another link
-source bound to the same target.
+sync. A link that still reads what phora recorded, or for such a record points inside
+its source's path, moves with its file to another link source bound to the same target.
 Switching a source between `link` and `copy` replaces an unchanged destination on the
 next sync (symlink ⇄ materialized copy, with full integrity restored on `copy`). If a
 symlink cannot be created (e.g. on Windows without the privilege), phora warns,

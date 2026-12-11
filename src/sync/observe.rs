@@ -48,9 +48,14 @@ where
                 let desired =
                     desired.get_or_insert_with(|| super::reconcile::desired_keys(projection));
                 let binding = (run.target_name, entry.identity);
-                if let Some(adopted) =
-                    adopt_undesired_record(binding, entry, &candidates, desired, store)?
-                {
+                if let Some(adopted) = adopt_undesired_record(
+                    binding,
+                    entry,
+                    &candidates,
+                    desired,
+                    store,
+                    ctx.remotes,
+                )? {
                     observation = adopted;
                 }
             }
@@ -275,6 +280,7 @@ fn adopt_undesired_record(
     at_destination: &[&ArtifactRecord],
     desired: &BTreeSet<ObservationKey>,
     store: &dyn StateStore,
+    remotes: &BTreeMap<String, String>,
 ) -> Result<Option<ObservedArtifact<ArtifactRecord>>> {
     let managed = |orphan: &ArtifactRecord, condition| {
         ObservedArtifact::Managed(ManagedArtifact {
@@ -303,7 +309,7 @@ fn adopt_undesired_record(
     }
     let mut edited = None;
     for orphan in retiring.into_iter().filter(|record| !record.history) {
-        match orphan_condition_at_destination(orphan, entry, store)? {
+        match orphan_condition_at_destination(orphan, entry, store, remotes)? {
             Some(ManagedCondition::Outdated) => {
                 return Ok(Some(managed(orphan, ManagedCondition::Outdated)));
             }
@@ -315,18 +321,25 @@ fn adopt_undesired_record(
 }
 
 /// How the destination compares with what `orphan` recorded there: `Outdated` while it still
-/// holds that deployment, a link reading what `orphan` recorded included, `Modified` once its
-/// files were edited, `None` for anything else.
+/// holds that deployment, a link reading the target `orphan`'s deploy recorded, or for a record
+/// without one a link into `orphan`'s source, included; `Modified` once its files were edited,
+/// `None` for anything else.
 fn orphan_condition_at_destination(
     orphan: &ArtifactRecord,
     entry: &ArtifactEntry<'_>,
     store: &dyn StateStore,
+    remotes: &BTreeMap<String, String>,
 ) -> Result<Option<ManagedCondition>> {
     if orphan.linked {
         let linked = entry.source.deploy_mode() == DeployMode::Link
             && std::fs::read_link(entry.artifact_dst).is_ok_and(|link| {
                 link == target::link_target(entry)
-                    || orphan.link_target.as_deref().map(Path::new) == Some(link.as_path())
+                    || match super::prune::deployed_link_target(orphan) {
+                        Some(recorded) => recorded == link,
+                        None => remotes.get(orphan.source_name()).is_some_and(|root| {
+                            super::prune::links_within(entry.artifact_dst, Path::new(root))
+                        }),
+                    }
             });
         return Ok(linked.then_some(ManagedCondition::Outdated));
     }
