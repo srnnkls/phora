@@ -999,6 +999,32 @@ fn remove_upstream(source: &Path, path: &str) {
     run_git(source, &["commit", "--quiet", "-m", "remove"]);
 }
 
+/// Binds a second link source `s2`, holding `b.md`, to target `t` beside `s`, both linked.
+fn second_link_source(project: &Project) -> PathBuf {
+    let other = project.outside("other");
+    fs::create_dir_all(&other).expect("second source");
+    fs::write(other.join("b.md"), "b\n").expect("second source file");
+    run_git(&other, &["init", "-b", "main", "--template="]);
+    run_git(&other, &["add", "-A"]);
+    run_git(&other, &["commit", "-m", "fixture"]);
+    let config = format!(
+        "version = 1\n\n[sources.s]\npath = \"{}\"\nbranch = \"main\"\n{LINK}\n\
+         [sources.s2]\npath = \"{}\"\nbranch = \"main\"\n{LINK}\n{TARGET}sources = [\"s\", \"s2\"]\n",
+        project.source.display(),
+        other.display()
+    );
+    fs::write(project.root.join("phora.toml"), config).expect("config");
+    other
+}
+
+fn move_upstream(from: &Path, to: &Path, path: &str) {
+    let body = read(&from.join(path));
+    remove_upstream(from, path);
+    fs::write(to.join(path), body).expect("moved file");
+    run_git(to, &["add", "-A"]);
+    run_git(to, &["commit", "-m", "move"]);
+}
+
 #[test]
 fn a_repointed_link_of_a_removed_leaf_is_a_conflict_until_forced() {
     let project = Project::tool();
@@ -1057,24 +1083,9 @@ fn a_link_the_user_removed_is_forgotten_with_its_leaf() {
 #[test]
 fn a_clean_link_moving_between_two_link_bindings_follows_the_move() {
     let project = Project::tool();
-    let other = project.outside("other");
-    fs::create_dir_all(&other).expect("second source");
-    fs::write(other.join("b.md"), "b\n").expect("second source file");
-    run_git(&other, &["init", "-b", "main", "--template="]);
-    run_git(&other, &["add", "-A"]);
-    run_git(&other, &["commit", "-m", "fixture"]);
-    let config = format!(
-        "version = 1\n\n[sources.s]\npath = \"{}\"\nbranch = \"main\"\n{LINK}\n\
-         [sources.s2]\npath = \"{}\"\nbranch = \"main\"\n{LINK}\n{TARGET}sources = [\"s\", \"s2\"]\n",
-        project.source.display(),
-        other.display()
-    );
-    fs::write(project.root.join("phora.toml"), config).expect("config");
+    let other = second_link_source(&project);
     project.sync(&[]);
-    remove_upstream(&project.source, "a.md");
-    fs::write(other.join("a.md"), "a\n").expect("moved file");
-    run_git(&other, &["add", "-A"]);
-    run_git(&other, &["commit", "-m", "move"]);
+    move_upstream(&project.source, &other, "a.md");
 
     let records = project.sync(&[]);
 
@@ -1086,6 +1097,72 @@ fn a_clean_link_moving_between_two_link_bindings_follows_the_move() {
     let again = project.sync(&[]);
     assert!(conflicts(&again).is_empty(), "{again:?}");
     assert!(applied(&again, "updated").is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_rebuilt_record_of_a_repointed_link_keeps_it_when_its_leaf_is_removed() {
+    let project = Project::tool();
+    project.configure(LINK, &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    let mine = project.outside("mine.md");
+    fs::write(&mine, "mine\n").expect("user file");
+    relink(&project.out("a.md"), &mine);
+    project.run(&["rebuild-registry"]);
+    remove_upstream(&project.source, "a.md");
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["a.md"]), "{records:?}");
+    assert_eq!(fs::read_link(project.out("a.md")).expect("link"), mine);
+}
+
+#[test]
+fn a_rebuilt_record_of_its_own_link_lets_the_link_go_with_its_leaf() {
+    let project = Project::tool();
+    project.configure(LINK, &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    project.rebuild_records();
+    remove_upstream(&project.source, "a.md");
+
+    let records = project.sync(&[]);
+
+    assert!(conflicts(&records).is_empty(), "{records:?}");
+    assert_eq!(applied(&records, "removed"), names(&["a.md"]));
+    assert!(fs::symlink_metadata(project.out("a.md")).is_err());
+}
+
+#[test]
+fn a_rebuilt_record_of_a_repointed_link_keeps_it_when_its_leaf_moves_to_another_source() {
+    let project = Project::tool();
+    let other = second_link_source(&project);
+    project.sync(&[]);
+    let mine = project.outside("mine.md");
+    fs::write(&mine, "mine\n").expect("user file");
+    relink(&project.out("a.md"), &mine);
+    project.run(&["rebuild-registry"]);
+    move_upstream(&project.source, &other, "a.md");
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["a.md"]), "{records:?}");
+    assert_eq!(fs::read_link(project.out("a.md")).expect("link"), mine);
+}
+
+#[test]
+fn a_rebuilt_record_of_its_own_link_follows_its_leaf_to_another_source() {
+    let project = Project::tool();
+    let other = second_link_source(&project);
+    project.sync(&[]);
+    project.rebuild_records();
+    move_upstream(&project.source, &other, "a.md");
+
+    let records = project.sync(&[]);
+
+    assert!(conflicts(&records).is_empty(), "{records:?}");
+    assert_eq!(
+        fs::read_link(project.out("a.md")).expect("link"),
+        other.join("a.md")
+    );
 }
 
 fn commit_upstream(project: &Project, path: &str, body: &str) {
