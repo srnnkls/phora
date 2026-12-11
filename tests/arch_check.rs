@@ -696,17 +696,14 @@ fn gate_invokes_arch_check() {
         .expect(".github/workflows/ci.yml must exist");
     let commands = ci_run_commands(&ci);
     assert!(
-        commands
-            .iter()
-            .any(|cmd| cmd.contains("mise run loqui:check")),
-        ".github/workflows/ci.yml must run the gate, `mise run loqui:check`, from an actual \
+        commands.iter().any(|cmd| cmd.contains("hk check --all")),
+        ".github/workflows/ci.yml must run the gate, `hk check --all`, from an actual \
          `run:` step; parsed run commands were:\n{}",
         commands.join("\n---\n")
     );
     let hk = fs::read_to_string(manifest().join("hk.pkl")).expect("hk.pkl must exist");
     assert!(
-        hk.lines()
-            .any(|line| line.trim() == r#"check = "./scripts/arch-check.sh .""#),
+        hk.contains(r#""check": "./scripts/arch-check.sh .""#),
         "hk.pkl must give the gate a step running scripts/arch-check.sh"
     );
 }
