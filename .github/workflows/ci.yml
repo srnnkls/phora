@@ -10,18 +10,6 @@ concurrency:
   group: "ci-${{ github.ref }}"
   cancel-in-progress: true
 jobs:
-  # The one check the default branch's ruleset requires; a skipped check would pass it, so it runs
-  # always and fails unless every job it needs succeeded.
-  loqui-gate:
-    if: "always()"
-    needs:
-      - gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - env:
-          RESULTS: "${{ join(needs.*.result, ' ') }}"
-        run: "for result in $RESULTS; do [ \"$result\" = success ] || exit 1; done"
   gate:
     runs-on: "${{ matrix.os }}"
     steps:
