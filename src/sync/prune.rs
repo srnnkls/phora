@@ -693,8 +693,8 @@ pub(super) fn live_paths_by_source(projection: &Projection, config: &Config) -> 
 }
 
 /// How the artifact at `path` differs from what phora deployed there; `None` while it is
-/// unchanged or already gone. A link is unchanged while it is a symlink reading the recorded
-/// target; a legacy record without one vouches for a link that resolves inside `source_root`,
+/// unchanged or already gone. A link is unchanged while it is a symlink reading the target a
+/// deploy recorded; a record without one vouches for a link that points inside `source_root`,
 /// and for any symlink once its source left config. A copy is unchanged while its files match.
 pub(super) fn detect_local_change(
     record: &ArtifactRecord,
@@ -706,11 +706,11 @@ pub(super) fn detect_local_change(
         return Ok(None);
     };
     if record.linked {
-        let recorded = record.link_target.as_deref().map(Path::new);
+        let recorded = deployed_link_target(record);
         let change = super::inspect::link_change(path, &metadata, recorded);
         let strayed = change.is_none()
             && recorded.is_none()
-            && source_root.is_some_and(|root| !resolves_within(path, root));
+            && source_root.is_some_and(|root| !links_within(path, root));
         return Ok(if strayed {
             Some(LocalChange::Repointed)
         } else {
@@ -738,9 +738,28 @@ pub(super) fn detect_local_change(
     })
 }
 
-fn resolves_within(link: &Path, root: &Path) -> bool {
-    match (link.canonicalize(), root.canonicalize()) {
-        (Ok(reached), Ok(root)) => reached.starts_with(root),
+/// The target a deploy wrote for a linked record. `rebuild-registry` reads its target from
+/// whatever link stood at the path, so a rebuilt record names none.
+pub(super) fn deployed_link_target(record: &ArtifactRecord) -> Option<&Path> {
+    if record.provenance == crate::sync::state::Provenance::Rebuilt {
+        return None;
+    }
+    record.link_target.as_deref().map(Path::new)
+}
+
+/// Whether the symlink at `link` points inside `root`, also once what it points at is gone.
+pub(super) fn links_within(link: &Path, root: &Path) -> bool {
+    let physical = |path: &Path| {
+        std::path::absolute(path)
+            .ok()
+            .and_then(|path| super::confine::normalize_physical(&path).ok())
+    };
+    let Ok(target) = std::fs::read_link(link) else {
+        return false;
+    };
+    let target = link.parent().unwrap_or(Path::new("")).join(target);
+    match (physical(&target), physical(root)) {
+        (Some(reached), Some(root)) => reached.starts_with(root),
         _ => false,
     }
 }

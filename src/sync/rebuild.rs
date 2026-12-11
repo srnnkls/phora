@@ -8,8 +8,8 @@ use crate::error::{Error, Result};
 use crate::lock::{Lock, encode_ref, ref_discriminator};
 use crate::projection::model::Materialization;
 use crate::source::{
-    Commit, ResolvePolicy, ResolveRequest, ResolvedSource, RevisionSpec, SourceLocation,
-    SourcePath, SourceStore,
+    Commit, ResolvePolicy, ResolveRequest, ResolvedRevision, ResolvedSource, RevisionSpec,
+    SourceLocation, SourcePath, SourceStore,
 };
 use crate::sync::state::{
     ArtifactKey, ArtifactRecord, ManifestFile, NewArtifactRecord, NewHistoryRecord, Provenance,
@@ -61,7 +61,7 @@ pub fn rebuild_registry_with(
     registry: &dyn StateStore,
 ) -> Result<RebuildReport> {
     let configured = config;
-    let locked_config = only_locked_bindings(config, parsed, lock);
+    let locked_config = rebuildable_bindings(config, parsed, lock);
     let config = &locked_config;
     let (resolved_commits, resolved_sources) =
         locked_sources(config, lock, parsed, remotes, backend)?;
@@ -153,8 +153,18 @@ fn locked_entry<'l>(
     lock.find_entry(binding.source, discriminator.as_deref())
 }
 
-/// `config` without the bindings no sync has locked: they have deployed nothing to rebuild.
-fn only_locked_bindings(
+/// Whether `binding` links its source's working tree, which needs no pin to rebuild.
+fn links_worktree(
+    source: &crate::config::ParsedSource,
+    binding: &crate::config::ResolvedBinding<'_>,
+) -> bool {
+    source.deploy_mode() == DeployMode::Link
+        && encode_ref(&binding.effective_ref) == encode_ref(&source.refspec())
+}
+
+/// `config` without the bindings that deployed nothing to rebuild: a copy no sync has locked,
+/// or a link at a ref other than its source's.
+fn rebuildable_bindings(
     config: &Config,
     parsed: &BTreeMap<String, crate::config::ParsedSource>,
     lock: &Lock,
@@ -167,7 +177,10 @@ fn only_locked_bindings(
             .filter(|binding| {
                 parsed
                     .get(binding.source)
-                    .is_some_and(|source| locked_entry(lock, source, binding).is_none())
+                    .is_some_and(|source| match source.deploy_mode() {
+                        DeployMode::Link => !links_worktree(source, binding),
+                        DeployMode::Copy => locked_entry(lock, source, binding).is_none(),
+                    })
             })
             .map(|binding| binding.identity.to_owned())
             .collect();
@@ -178,8 +191,8 @@ fn only_locked_bindings(
     config
 }
 
-/// The `(name, encoded_ref) -> commit` map `plan_target` needs, drawn from the lock:
-/// every binding's effective ref resolves to its locked commit (link sources included).
+/// The `(name, encoded_ref) -> commit` map `plan_target` needs: a copy binding's effective ref
+/// resolves to its locked commit, a link binding's to its working tree's head.
 type LockedSourceMaps = (BTreeMap<(String, String), String>, ResolvedSourceMap);
 
 fn locked_sources(
@@ -199,31 +212,47 @@ fn locked_sources(
                     binding.source
                 ))
             })?;
+            let remote = remote_for(remotes, binding.source)?;
+            let name = crate::source::SourceName::trusted(binding.source);
+            let ref_key = (
+                binding.source.to_owned(),
+                encode_ref(&binding.effective_ref),
+            );
+            if links_worktree(source, &binding) {
+                if commits.contains_key(&ref_key) {
+                    continue;
+                }
+                let resolved = store.resolve(
+                    &ResolveRequest {
+                        name,
+                        location: SourceLocation::Worktree {
+                            root: remote.into(),
+                            follow_symlinks: source.export_policy(false).allow_symlinks,
+                        },
+                        revision: RevisionSpec::Default,
+                    },
+                    ResolvePolicy::CachedOnly,
+                )?;
+                let commit = match &resolved.revision {
+                    ResolvedRevision::WorktreeHead(Some(head)) => head.to_string(),
+                    _ => "link".to_owned(),
+                };
+                commits.insert(ref_key, commit.clone());
+                resolved_sources.insert((binding.source.to_owned(), commit), resolved);
+                continue;
+            }
             let Some(locked) = locked_entry(lock, source, &binding) else {
                 continue;
             };
-            commits.insert(
-                (
-                    binding.source.to_owned(),
-                    encode_ref(&binding.effective_ref),
-                ),
-                locked.commit.clone(),
-            );
+            commits.insert(ref_key, locked.commit.clone());
 
             let resolved_key = (binding.source.to_owned(), locked.commit.clone());
             if resolved_sources.contains_key(&resolved_key) {
                 continue;
             }
 
-            let remote = remote_for(remotes, binding.source)?;
             let (location, revision) = match source.deploy_mode() {
-                DeployMode::Link => (
-                    SourceLocation::Worktree {
-                        root: remote.into(),
-                        follow_symlinks: source.export_policy(false).allow_symlinks,
-                    },
-                    RevisionSpec::Default,
-                ),
+                DeployMode::Link => continue,
                 DeployMode::Copy if source.mode() == SourceMode::Url => (
                     SourceLocation::Url {
                         url: remote.to_owned(),
@@ -239,7 +268,7 @@ fn locked_sources(
             };
             let resolved = store.resolve(
                 &ResolveRequest {
-                    name: crate::source::SourceName::trusted(binding.source),
+                    name,
                     location,
                     revision,
                 },
@@ -296,6 +325,9 @@ fn rebuild_binding(run: &BindingRun<'_>, report: &mut RebuildReport) -> Result<(
         let artifact_dst = run.target.expanded_path().join(item.destination.as_str());
 
         if run.source.deploy_mode() == DeployMode::Link {
+            if std::fs::symlink_metadata(&artifact_dst).is_ok_and(|meta| !meta.is_symlink()) {
+                continue;
+            }
             rebuild_linked(
                 run.registry,
                 &run.binding.source,

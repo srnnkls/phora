@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::DeployMode;
 use crate::error::{Error, Result};
-use crate::projection::model::Projection;
+use crate::projection::model::{Materialization, Projection};
 use crate::source::{
     SourceStore, WorktreeAdminId, WorktreeMirrorAddress, WorktreeObservationLevel,
     WorktreeObservationLock, WorktreeObservationRequest, WorktreeObservationResult,
@@ -13,7 +13,7 @@ use crate::sync::model::{
     LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry,
     ObservedProjectState,
 };
-use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
+use crate::sync::state::{ArtifactKey, ArtifactRecord, RecordKind, StateStore};
 
 use super::target::{self, ArtifactEntry, TargetRun};
 use super::{DeployAll, PrunePolicy, target_run};
@@ -48,9 +48,14 @@ where
                 let desired =
                     desired.get_or_insert_with(|| super::reconcile::desired_keys(projection));
                 let binding = (run.target_name, entry.identity);
-                if let Some(adopted) =
-                    adopt_undesired_record(binding, entry, &candidates, desired, store)?
-                {
+                if let Some(adopted) = adopt_undesired_record(
+                    binding,
+                    entry,
+                    &candidates,
+                    desired,
+                    store,
+                    ctx.remotes,
+                )? {
                     observation = adopted;
                 }
             }
@@ -275,6 +280,7 @@ fn adopt_undesired_record(
     at_destination: &[&ArtifactRecord],
     desired: &BTreeSet<ObservationKey>,
     store: &dyn StateStore,
+    remotes: &BTreeMap<String, String>,
 ) -> Result<Option<ObservedArtifact<ArtifactRecord>>> {
     let managed = |orphan: &ArtifactRecord, condition| {
         ObservedArtifact::Managed(ManagedArtifact {
@@ -303,7 +309,7 @@ fn adopt_undesired_record(
     }
     let mut edited = None;
     for orphan in retiring.into_iter().filter(|record| !record.history) {
-        match orphan_condition_at_destination(orphan, entry, store)? {
+        match orphan_condition_at_destination(orphan, entry, store, remotes)? {
             Some(ManagedCondition::Outdated) => {
                 return Ok(Some(managed(orphan, ManagedCondition::Outdated)));
             }
@@ -315,16 +321,26 @@ fn adopt_undesired_record(
 }
 
 /// How the destination compares with what `orphan` recorded there: `Outdated` while it still
-/// holds that deployment, `Modified` once its files were edited, `None` for anything else.
+/// holds that deployment, a link reading the target `orphan`'s deploy recorded, or for a record
+/// without one a link into `orphan`'s source, included; `Modified` once its files were edited,
+/// `None` for anything else.
 fn orphan_condition_at_destination(
     orphan: &ArtifactRecord,
     entry: &ArtifactEntry<'_>,
     store: &dyn StateStore,
+    remotes: &BTreeMap<String, String>,
 ) -> Result<Option<ManagedCondition>> {
     if orphan.linked {
         let linked = entry.source.deploy_mode() == DeployMode::Link
-            && std::fs::read_link(entry.artifact_dst)
-                .is_ok_and(|link| link == target::link_target(entry));
+            && std::fs::read_link(entry.artifact_dst).is_ok_and(|link| {
+                link == target::link_target(entry)
+                    || match super::prune::deployed_link_target(orphan) {
+                        Some(recorded) => recorded == link,
+                        None => remotes.get(orphan.source_name()).is_some_and(|root| {
+                            super::prune::links_within(entry.artifact_dst, Path::new(root))
+                        }),
+                    }
+            });
         return Ok(linked.then_some(ManagedCondition::Outdated));
     }
     let observation = inspect(
@@ -393,6 +409,7 @@ fn observe_entry(
         _ => observe_recorded_link(observation, entry, store, &key)?,
     };
     let observation = absorb_mode_transition(observation, entry.mode_transition);
+    let observation = absorb_selection_change(observation, entry, &key);
     let observation = prove_before_overwrite(observation, entry, &key)?;
     let observation = match &observation {
         ObservedArtifact::Managed(managed) if managed.record.key == key => {
@@ -726,4 +743,65 @@ pub(super) fn absorb_mode_transition<R>(
         }
         other => other,
     }
+}
+
+/// An unchanged copied directory whose record lists other files, or another history setting,
+/// than the binding now selects is outdated, also at the same commit.
+fn absorb_selection_change(
+    observation: ObservedArtifact<ArtifactRecord>,
+    entry: &ArtifactEntry<'_>,
+    key: &ArtifactKey,
+) -> ObservedArtifact<ArtifactRecord> {
+    match observation {
+        ObservedArtifact::Managed(managed)
+            if managed.record.key == *key
+                && matches!(
+                    managed.condition,
+                    ManagedCondition::Clean
+                        | ManagedCondition::MetadataChangedButContentClean { .. }
+                )
+                && selection_changed(&managed.record, entry) =>
+        {
+            ObservedArtifact::Managed(ManagedArtifact {
+                condition: ManagedCondition::Outdated,
+                ..managed
+            })
+        }
+        other => other,
+    }
+}
+
+fn selection_changed(record: &ArtifactRecord, entry: &ArtifactEntry<'_>) -> bool {
+    if record.linked || entry.source.deploy_mode() != DeployMode::Copy {
+        return false;
+    }
+    let history = matches!(
+        entry.item.materialization,
+        Materialization::WholeRoot { .. }
+    );
+    if record.history != history {
+        return true;
+    }
+    if history
+        || record.kind != RecordKind::Dir
+        || !matches!(
+            entry.item.materialization,
+            Materialization::CollapsedDir { .. }
+        )
+    {
+        return false;
+    }
+    let selected: BTreeSet<&Path> = entry
+        .item
+        .leaves
+        .iter()
+        .map(|leaf| Path::new(leaf.destination.as_str()))
+        .filter(|path| !path.components().any(|part| part.as_os_str() == ".git"))
+        .collect();
+    let recorded: BTreeSet<&Path> = record
+        .files
+        .iter()
+        .map(|file| file.path.as_path())
+        .collect();
+    selected != recorded
 }

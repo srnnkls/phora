@@ -224,14 +224,6 @@ fn canonical_lexical(path: &Path) -> PathBuf {
     }
 }
 
-/// Resolves ancestors physically without following the final directory entry.
-pub(super) fn normalize_physical_entry(path: &Path) -> Result<PathBuf> {
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Ok(normalize_physical(parent)?.join(name)),
-        _ => normalize_physical(path),
-    }
-}
-
 /// Directories by physical path, each resolved once: the destinations of one check share
 /// their ancestors, and resolving one costs a walk of the whole path.
 #[derive(Default)]
@@ -240,7 +232,7 @@ pub(super) struct PhysicalDirectories {
 }
 
 impl PhysicalDirectories {
-    /// As [`normalize_physical_entry`].
+    /// Resolves ancestors physically without following the final directory entry.
     pub(super) fn entry(&mut self, path: &Path) -> Result<PathBuf> {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return normalize_physical(path);
