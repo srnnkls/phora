@@ -279,3 +279,34 @@ fn rebuild_registry_admits_a_link_source_the_lock_does_not_hold() {
             .is_symlink()
     );
 }
+
+#[test]
+fn locked_and_frozen_write_no_local_lock_for_an_override_to_link() {
+    let fixture = LinkSource::new();
+    fixture.configure("branch = \"main\"\n");
+    fixture.sync(&[]);
+    let pinned = fixture.lock();
+    fs::write(
+        fixture.root.join("phora.local.toml"),
+        format!(
+            "[sources.s]\npath = {:?}\ndeploy = \"link\"\n",
+            fixture.source.to_str().expect("source path")
+        ),
+    )
+    .expect("local config");
+
+    for flag in ["--locked", "--frozen"] {
+        fixture.sync(&[flag]);
+
+        assert!(
+            !fixture.root.join("phora.local.lock").exists(),
+            "{flag} writes no local lock"
+        );
+        assert_eq!(fixture.lock(), pinned, "{flag} keeps the base pin");
+    }
+    assert!(
+        fs::symlink_metadata(fixture.deployed())
+            .expect("deployed link")
+            .is_symlink()
+    );
+}

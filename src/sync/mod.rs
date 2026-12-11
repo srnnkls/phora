@@ -1299,6 +1299,11 @@ fn sync_workspace<R: StateStore>(
         &instances,
         &import_refs,
         effective_lock.as_ref(),
+        resolve::LockHomes {
+            base: input.locks.base.as_ref(),
+            local: input.locks.local.as_ref(),
+            local_names: Some(&local_names),
+        },
         backend,
         input.source_policy(),
         input.jobs(),

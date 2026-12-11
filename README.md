@@ -379,7 +379,8 @@ The lock follows Cargo's contract: `sync` never moves an existing pin, and
 
 A link source has no pin: every sync reads its working tree. A plain `sync` records
 the tree's current commit as `resolved = "link"`, and `--locked` and `--frozen` leave
-that entry, or its absence, as it is; `phora rebuild-registry` reconstructs a link
+that entry, or its absence, as it is, in `phora.local.lock` for a link source that
+`phora.local.toml` overrides; `phora rebuild-registry` reconstructs a link
 source's records without one. An entry written for a link source never pins the same
 source once it deploys copies; its ref then resolves fresh.
 

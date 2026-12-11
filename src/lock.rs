@@ -178,6 +178,17 @@ pub fn entry_matches(
         && effective_ref.to_string() == locked.resolved
 }
 
+/// Whether an entry of `name` belongs in the local lock: a root source the local config
+/// overrides. A transitive node always lands in the base namespace.
+#[must_use]
+pub fn is_local_entry(
+    name: &str,
+    instance: Option<&str>,
+    local_override_names: &BTreeSet<String>,
+) -> bool {
+    instance.is_none() && local_override_names.contains(name)
+}
+
 /// Routes resolved sources into the base lock and the local lock (`None` when no
 /// source name appears in `local_override_names`).
 #[must_use]
@@ -188,8 +199,7 @@ pub fn split_locks(
     let mut base = Vec::new();
     let mut local = Vec::new();
     for (name, locked) in resolved {
-        // A transitive node always lands in the base namespace, ignoring the override set.
-        if locked.instance.is_none() && local_override_names.contains(&name) {
+        if is_local_entry(&name, locked.instance.as_deref(), local_override_names) {
             local.push(locked);
         } else {
             base.push(locked);
