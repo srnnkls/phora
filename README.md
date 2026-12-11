@@ -283,7 +283,10 @@ phora preview --json        # machine-readable plan
 phora eject <artifact> --source <source> --target <target>
 phora uneject <artifact> --source <source> --target <target>
 # An ejection also covers artifacts nested above or below the named one, within its source.
+# It is stored under the name of the record found, however the name was spelled.
 # It ends with `uneject`, or when a prune forgets the record and nothing bound still matches it.
+# `eject` of an artifact the target does not manage, and `uneject` of one that is not
+# ejected, fail and change nothing.
 
 # Maintenance / debugging
 phora rebuild-registry      # reconstruct registry from lock + on-disk targets
@@ -330,11 +333,18 @@ files.
 
 `source rm` also removes what the source deployed: after editing config it runs a
 sync whose `--prune` covers only that source's records, so its files, registry
-records, and history worktrees go and nothing else is pruned. A deployed file you
-changed locally is kept and reported like any other removal conflict. A source
-removed by editing `phora.toml` by hand leaves its deployments as orphans: `sync`
-reports them, `phora list --orphans` lists them, `phora sync --prune` removes them,
-and `phora rebuild-registry` forgets those whose files are already gone.
+records, and history worktrees go and nothing else is pruned. Its records are those of
+the bindings that named the source before the edit, also ones a binding deployed
+while the source had another name. A deployed file you changed locally is kept and
+reported like any other removal conflict. A source removed by editing `phora.toml` by
+hand leaves its deployments as orphans: `sync` reports them, `phora list --orphans`
+lists them, `phora sync --prune` removes them, and `phora rebuild-registry` forgets
+those whose files are already gone.
+
+A record is an orphan when its target no longer holds the binding that deployed it,
+judged by the binding's identity (the `[targets.<t>.sources]` key). Removing one of two
+bindings of a source orphans that binding's records alone; renaming the source a
+binding points at orphans nothing.
 
 A bare `phora add <url>` (no `--to`) deploys into the project: it ensures
 `[targets.default]` (path `.`, flat layout) and binds the source into it. Set
@@ -429,6 +439,13 @@ record and its entry there.
 A symlinked directory you keep inside a target makes two paths one place. A removal
 follows such links before it deletes: a retiring file that a live artifact reaches by
 another path is that artifact's and stays.
+
+A target whose path is a symlink is deployed through the link, and removals follow it
+to the same place: `--prune`, `source rm` and an artifact removed upstream delete there
+as at a plain path, within the target's recorded root. Only the target's path itself is
+followed: a removal through a symlinked directory below it is refused, also with
+`--force`, and so is one through a target path that links into a source's local
+checkout. A composed target follows no link (see [Confinement](#confinement)).
 
 ### Conflicts
 

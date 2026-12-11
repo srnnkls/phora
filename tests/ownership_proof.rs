@@ -1436,3 +1436,213 @@ fn a_directory_holding_a_file_another_path_manages_is_not_reported_as_unmanaged(
     assert!(!project.out("real/d/a.md").exists());
     assert!(warnings(&pruned, "prune_kept_directory").is_empty());
 }
+
+/// Makes the project's `out` a link to a directory outside it, and returns that directory.
+fn link_target_root(project: &Project) -> PathBuf {
+    let real = project.outside("real");
+    fs::create_dir(&real).expect("real target directory");
+    symlink(&real, project.root.join("out")).expect("linked target root");
+    real
+}
+
+#[test]
+fn removals_follow_a_target_root_that_is_a_link() {
+    let project = Project::new(&[("a.md", "a\n"), ("b.md", "b\n"), ("tool/f.txt", "f\n")]);
+    let real = link_target_root(&project);
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    run_git(&project.source, &["rm", "--quiet", "b.md"]);
+    run_git(&project.source, &["commit", "--quiet", "-m", "drop b"]);
+
+    project.run(&["update"]);
+
+    assert!(!real.join("b.md").exists());
+    assert_eq!(read(&real.join("a.md")), "a\n");
+
+    project.run(&["rm", "s"]);
+
+    assert!(!real.join("a.md").exists());
+    assert!(!real.join("tool").exists());
+    assert!(project.record_files().is_empty());
+}
+
+/// Asserts that a prune run with `args` removed nothing and refused all three skill files for
+/// `reason`.
+fn assert_skill_prune_refused(project: &Project, args: &[&str], reason: &str) {
+    let pruned = project.sync(args);
+
+    assert!(applied(&pruned, "removed").is_empty());
+    let refused = warnings(&pruned, "prune_refused");
+    assert_eq!(refused.len(), 3);
+    assert!(
+        refused.iter().all(|message| message.contains(reason)),
+        "{refused:?}"
+    );
+    assert_eq!(project.record_files().len(), 3);
+}
+
+const LINK_BELOW_ROOT: &str = "anchor ancestor is a symlink";
+
+/// Moves the deployed `skills` directory under `root` aside and links `skills` to `to`.
+fn replace_skills_with_link(project: &Project, root: &Path, to: &Path) {
+    fs::rename(root.join("skills"), project.outside("moved")).expect("move deployed skills");
+    symlink(to, root.join("skills")).expect("replacing link");
+}
+
+#[test]
+fn a_prune_refuses_a_linked_directory_below_the_target_root() {
+    let project = Project::skills();
+    let real = project.outside("real");
+    fs::create_dir(&real).expect("user directory");
+    fs::create_dir(project.root.join("out")).expect("target directory");
+    symlink(&real, project.out("skills")).expect("user link");
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    assert_eq!(read(&real.join("keep/SKILL.md")), "k\n");
+    unbind(&project, "");
+
+    assert_skill_prune_refused(&project, &["--prune"], LINK_BELOW_ROOT);
+    assert_skill_prune_refused(&project, &["--prune", "--force"], LINK_BELOW_ROOT);
+
+    assert_eq!(read(&real.join("keep/SKILL.md")), "k\n");
+    assert_eq!(read(&real.join("keep/notes.md")), "n\n");
+    assert_eq!(read(&real.join("other/x.md")), "x\n");
+    assert!(is_symlink(&project.out("skills")));
+}
+
+#[test]
+fn a_deployed_directory_replaced_by_a_link_into_the_source_is_not_pruned_through() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    replace_skills_with_link(
+        &project,
+        &project.root.join("out"),
+        &project.source.join("skills"),
+    );
+    unbind(&project, "");
+
+    assert_skill_prune_refused(&project, &["--prune"], LINK_BELOW_ROOT);
+
+    assert_eq!(read(&project.source.join("skills/keep/SKILL.md")), "k\n");
+    assert_eq!(read(&project.source.join("skills/keep/notes.md")), "n\n");
+    assert_eq!(read(&project.source.join("skills/other/x.md")), "x\n");
+}
+
+#[test]
+fn a_deployed_directory_replaced_by_a_link_to_user_files_survives_a_forced_prune() {
+    let project = Project::skills();
+    let real = link_target_root(&project);
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    let notes = project.outside("notes");
+    fs::create_dir_all(notes.join("keep")).expect("user notes");
+    fs::write(notes.join("keep/SKILL.md"), "mine\n").expect("user skill");
+    fs::write(notes.join("keep/notes.md"), "my notes\n").expect("user notes file");
+    replace_skills_with_link(&project, &real, &notes);
+    unbind(&project, "");
+
+    assert_skill_prune_refused(&project, &["--prune", "--force"], LINK_BELOW_ROOT);
+
+    assert_eq!(read(&notes.join("keep/SKILL.md")), "mine\n");
+    assert_eq!(read(&notes.join("keep/notes.md")), "my notes\n");
+}
+
+#[test]
+fn a_target_root_linked_into_a_source_checkout_is_not_pruned_through() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    fs::rename(project.root.join("out"), project.outside("moved")).expect("move deployed root");
+    symlink(&project.source, project.root.join("out")).expect("root linked into the source");
+    unbind(&project, "");
+
+    assert_skill_prune_refused(
+        &project,
+        &["--prune"],
+        "target root is a link into a source checkout",
+    );
+
+    assert_eq!(read(&project.source.join("skills/keep/SKILL.md")), "k\n");
+    assert_eq!(read(&project.source.join("skills/keep/notes.md")), "n\n");
+    assert_eq!(read(&project.source.join("skills/other/x.md")), "x\n");
+}
+
+#[test]
+fn an_ejection_holds_the_name_of_the_record_it_found() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+
+    project.eject("./skills");
+
+    assert_eq!(project.ejected(), names(&["skills"]));
+    commit_upstream(&project, "skills/keep/SKILL.md", "k2\n");
+    project.run(&["update"]);
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "k\n");
+    project.run(&["uneject", "./skills", "--source", "s", "--target", "t"]);
+    assert_eq!(project.ejected(), names(&[]));
+}
+
+#[test]
+fn unejecting_a_name_no_entry_holds_fails() {
+    let project = Project::tool();
+    project.bind("", "");
+    project.sync(&[]);
+    project.eject("a.md");
+
+    let output = run_phora(
+        &project.root,
+        &["uneject", "nothing.md", "--source", "s", "--target", "t"],
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("s/nothing.md is not ejected in target t"),
+        "{stderr}"
+    );
+    assert_eq!(project.ejected(), names(&["a.md"]));
+}
+
+fn list_orphans(project: &Project) -> String {
+    let output = run_phora(&project.root, &["list", "--orphans"]);
+    assert!(output.status.success(), "phora list --orphans failed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_removed_binding_beside_another_of_its_source_is_an_orphan() {
+    let project = Project::tool();
+    let a = "[targets.t.sources.a]\nsource = \"s\"\ntake = [\"a.md\"]\n";
+    let b = "[targets.t.sources.b]\nsource = \"s\"\ntake = [\"tool/f.txt\"]\n";
+    project.configure("", &format!("{TARGET}\n{a}\n{b}"));
+    project.sync(&[]);
+    project.configure("", &format!("{TARGET}\n{a}"));
+
+    let plain = project.sync(&[]);
+
+    assert_eq!(warnings(&plain, "orphaned_records").len(), 1);
+    let listed = list_orphans(&project);
+    assert!(listed.contains("b/tool  out/tool"), "{listed}");
+    assert!(!listed.contains("a/a.md"), "{listed}");
+}
+
+#[test]
+fn removing_a_renamed_source_removes_what_its_binding_deployed() {
+    let project = Project::tool();
+    project.bind("", "");
+    project.sync(&[]);
+    let renamed = format!(
+        "version = 1\n\n[sources.s2]\npath = \"{}\"\nbranch = \"main\"\n\n\
+         {TARGET}\n[targets.t.sources.s]\nsource = \"s2\"\n",
+        project.source.display()
+    );
+    fs::write(project.root.join("phora.toml"), renamed).expect("config");
+
+    project.run(&["rm", "s2"]);
+
+    assert!(!project.out("a.md").exists());
+    assert!(!project.out("tool").exists());
+    assert!(project.record_files().is_empty());
+}

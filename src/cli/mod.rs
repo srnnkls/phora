@@ -707,12 +707,15 @@ fn read_config_text(path: &str) -> Result<String> {
     }
 }
 
-/// Removes the source from config, then prunes what it deployed with a sync scoped to its records
-/// and to the composed targets it rooted.
+/// Removes the source from config, then prunes what it deployed with a sync scoped to its records,
+/// to the binding identities it held before the edit, and to the composed targets it rooted.
 fn run_source_rm(name: &str, lock_timeout: Duration) -> Result<CliOutcome> {
+    let cwd = std::env::current_dir()?;
+    let before = merge_configs(load_config()?, load_local_config(&cwd)?);
     let scope = PruneScope {
         sources: BTreeSet::from([name.to_owned()]),
-        targets: composed_targets_rooted_at(name)?,
+        bindings: bindings_of(&before, name),
+        targets: composed_targets_rooted_at(before, &cwd, name)?,
     };
     let main = read_config_text("phora.toml")?;
     let local = read_config_text("phora.local.toml")?;
@@ -746,10 +749,29 @@ fn run_source_rm(name: &str, lock_timeout: Duration) -> Result<CliOutcome> {
     )
 }
 
-/// The composed targets that `name`'s bindings root, resolved offline from the current config.
-fn composed_targets_rooted_at(name: &str) -> Result<BTreeSet<String>> {
-    let cwd = std::env::current_dir()?;
-    let mut config = merge_configs(load_config()?, load_local_config(&cwd)?);
+/// The binding identities each target gives `name`, by target.
+fn bindings_of(config: &Config, name: &str) -> BTreeMap<String, BTreeSet<String>> {
+    config
+        .targets
+        .iter()
+        .map(|(target_name, target)| {
+            let identities: BTreeSet<String> = target
+                .bindings()
+                .filter(|(identity, binding)| binding.effective_source(identity) == name)
+                .map(|(identity, _)| identity.to_owned())
+                .collect();
+            (target_name.clone(), identities)
+        })
+        .filter(|(_, identities)| !identities.is_empty())
+        .collect()
+}
+
+/// The composed targets that `name`'s bindings root, resolved offline from `config`.
+fn composed_targets_rooted_at(
+    mut config: Config,
+    cwd: &Path,
+    name: &str,
+) -> Result<BTreeSet<String>> {
     let identities: BTreeSet<String> = config
         .targets
         .values()
@@ -760,8 +782,8 @@ fn composed_targets_rooted_at(name: &str) -> Result<BTreeSet<String>> {
     if identities.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let cache_git = crate::paths::cache_root_for(config.paths.cache.as_deref(), &cwd)?.join("git");
-    Ok(query::inject_offline_graph(&mut config, &cwd, cache_git)?
+    let cache_git = crate::paths::cache_root_for(config.paths.cache.as_deref(), cwd)?.join("git");
+    Ok(query::inject_offline_graph(&mut config, cwd, cache_git)?
         .into_iter()
         .filter(|composed| identities.contains(&composed.import))
         .map(|composed| composed.name)

@@ -14,11 +14,13 @@ use crate::source::safe_component;
 /// Named diagnostics owned by confinement; tests assert these exact phrases.
 const ANCHOR_SYMLINK: &str = "anchor ancestor is a symlink";
 const PROTECTED_PATH: &str = "protected path";
+const ROOT_IN_CHECKOUT: &str = "target root is a link into a source checkout";
 
 /// Paths a transitive dep must never write, even when they do not yet exist.
 pub(super) struct ProtectedPathSet {
     cwd: PathBuf,
     members: Vec<PathBuf>,
+    checkouts: Vec<PathBuf>,
 }
 
 impl ProtectedPathSet {
@@ -39,6 +41,7 @@ impl ProtectedPathSet {
                 .map(PathBuf::as_path)
                 .map(normalize_lexical)
                 .collect(),
+            checkouts: Vec::new(),
         })
     }
 
@@ -46,6 +49,39 @@ impl ProtectedPathSet {
     pub(super) fn protecting(mut self, path: &Path) -> Self {
         self.members.push(normalize_lexical(path));
         self
+    }
+
+    /// Adds each of `remotes` that names a local directory as a source checkout, by physical path.
+    #[must_use]
+    pub(super) fn guarding_checkouts<'a>(
+        mut self,
+        remotes: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let cwd = &self.cwd;
+        self.checkouts.extend(
+            remotes
+                .into_iter()
+                .filter_map(|remote| std::fs::canonicalize(cwd.join(remote)).ok())
+                .filter(|checkout| checkout.is_dir()),
+        );
+        self
+    }
+
+    fn reject_root_in_checkout(&self, root: &Path) -> Result<()> {
+        let physical = normalize_physical(&self.cwd.join(root))?;
+        match self
+            .checkouts
+            .iter()
+            .find(|checkout| starts_with_components(&physical, checkout))
+        {
+            Some(checkout) => Err(Error::Config(format!(
+                "confinement: {ROOT_IN_CHECKOUT}: {} resolves into {} and a removal must not \
+                 follow it",
+                root.display(),
+                checkout.display()
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn protects(&self, path: &Path) -> bool {
@@ -89,6 +125,33 @@ pub(super) fn confine_removal_destination(
     let path = confine_path(anchor, dst, protected)?;
     if let Some(parent) = path.parent() {
         reject_symlink_ancestor(&normalize_lexical(anchor), parent)?;
+    }
+    Ok(path)
+}
+
+/// Keeps a removal under `deploy_root` and follows no link below it. The root itself may be a
+/// link when it is `target_root`, the configured path every deploy writes through, unless it
+/// resolves into a source checkout.
+pub(super) fn confine_target_removal(
+    target_root: &Path,
+    deploy_root: Option<&Path>,
+    dst: &Path,
+    protected: &ProtectedPathSet,
+) -> Result<PathBuf> {
+    let Some(root) = deploy_root else {
+        return Ok(dst.to_path_buf());
+    };
+    let root_is_link =
+        std::fs::symlink_metadata(root).is_ok_and(|meta| meta.file_type().is_symlink());
+    if root_is_link {
+        if fold_path(&normalize_lexical(root)) != fold_path(&normalize_lexical(target_root)) {
+            reject_if_symlink(root)?;
+        }
+        protected.reject_root_in_checkout(root)?;
+    }
+    let path = confine_path(root, dst, protected)?;
+    if let Some(parent) = path.parent() {
+        reject_symlink_ancestor(&normalize_lexical(root), parent)?;
     }
     Ok(path)
 }

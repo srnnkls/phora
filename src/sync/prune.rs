@@ -60,8 +60,9 @@ fn reconstruct_layout(record: &ArtifactRecord) -> Option<LayoutConfig> {
     Some(LayoutConfig { kind, separator })
 }
 
-/// A record config no longer deploys: its target is gone, or a configured target no longer binds
-/// its source. Composed targets are judged by the transitive graph, so only their presence counts.
+/// A record config no longer deploys: its target is gone, or a configured target no longer holds
+/// the binding its key names. Composed targets are judged by the transitive graph, so only their
+/// presence counts.
 #[must_use]
 pub(crate) fn is_orphan(config: &Config, record: &ArtifactRecord) -> bool {
     let Some(target) = config.targets.get(&record.key.target) else {
@@ -70,13 +71,9 @@ pub(crate) fn is_orphan(config: &Config, record: &ArtifactRecord) -> bool {
     if super::target::is_composed_target(&record.key.target) {
         return false;
     }
-    let source = record.source_name();
-    !target.declared_sources().any(|bound| bound == source)
-        && !target
-            .offer_bindings
-            .iter()
-            .flatten()
-            .any(|offer| offer.source() == source)
+    !target
+        .bindings()
+        .any(|(identity, _)| identity == record.key.source)
 }
 
 /// Why config no longer deploys a recorded artifact.
@@ -207,12 +204,23 @@ pub(crate) fn removal_destination(
         .unwrap_or_else(|| super::target::record_artifact_path(target, record))
 }
 
+/// Where removing `record` deletes. A composed target's removal is confined to its anchor and
+/// follows no link; any other target's stays under its recorded deploy root and follows a link
+/// only at the target's configured root, which every deploy writes through too.
 pub(crate) fn removal_path(
     target: &crate::config::Target,
     record: &ArtifactRecord,
     protected: &ProtectedPathSet,
 ) -> Result<PathBuf> {
     let dst = removal_destination(target, record);
+    if target.confine.is_none() && !super::target::is_composed_target(&record.key.target) {
+        return super::confine::confine_target_removal(
+            &target.expanded_path(),
+            record.deploy_root.as_deref().map(Path::new),
+            &dst,
+            protected,
+        );
+    }
     super::confine::confine_removal_destination(
         target.confine.as_deref(),
         record.deploy_root.as_deref().map(Path::new),
