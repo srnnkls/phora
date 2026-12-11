@@ -247,7 +247,20 @@ fn eject_and_explain_address_a_transitive_target_by_its_printed_id() {
     std::fs::remove_file(fixture.package.join("rules/fas/b.md")).expect("drop upstream");
     std::fs::remove_file(fixture.deployed("b.md")).expect("unlink");
     write(&fixture.deployed("b.md"), "user edit\n");
-    fixture.succeeds(&["sync"]);
+    let kept = stderr(&fixture.succeeds(&["sync"]));
+    let mut binding = kept
+        .lines()
+        .skip_while(|line| !line.contains(&format!("tropos-fas → {target}")));
+    assert!(
+        binding.next().is_some(),
+        "sync names the target id:\n{kept}"
+    );
+    assert!(
+        binding
+            .next()
+            .is_some_and(|line| line.contains("b.md  skipped")),
+        "the kept conflict sits under the target id:\n{kept}"
+    );
 
     fixture.succeeds(&["explain", &target, "tropos-fas", "a.md"]);
     fixture.succeeds(&[
