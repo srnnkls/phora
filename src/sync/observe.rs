@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::DeployMode;
 use crate::error::{Error, Result};
-use crate::projection::model::Projection;
+use crate::projection::model::{Materialization, Projection};
 use crate::source::{
     SourceStore, WorktreeAdminId, WorktreeMirrorAddress, WorktreeObservationLevel,
     WorktreeObservationLock, WorktreeObservationRequest, WorktreeObservationResult,
@@ -13,7 +13,7 @@ use crate::sync::model::{
     LocalChange, ManagedArtifact, ManagedCondition, ObservedArtifact, ObservedEntry,
     ObservedProjectState,
 };
-use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
+use crate::sync::state::{ArtifactKey, ArtifactRecord, RecordKind, StateStore};
 
 use super::target::{self, ArtifactEntry, TargetRun};
 use super::{DeployAll, PrunePolicy, target_run};
@@ -393,6 +393,7 @@ fn observe_entry(
         _ => observe_recorded_link(observation, entry, store, &key)?,
     };
     let observation = absorb_mode_transition(observation, entry.mode_transition);
+    let observation = absorb_selection_change(observation, entry, &key);
     let observation = prove_before_overwrite(observation, entry, &key)?;
     let observation = match &observation {
         ObservedArtifact::Managed(managed) if managed.record.key == key => {
@@ -726,4 +727,65 @@ pub(super) fn absorb_mode_transition<R>(
         }
         other => other,
     }
+}
+
+/// An unchanged copied directory whose record lists other files, or another history setting,
+/// than the binding now selects is outdated, also at the same commit.
+fn absorb_selection_change(
+    observation: ObservedArtifact<ArtifactRecord>,
+    entry: &ArtifactEntry<'_>,
+    key: &ArtifactKey,
+) -> ObservedArtifact<ArtifactRecord> {
+    match observation {
+        ObservedArtifact::Managed(managed)
+            if managed.record.key == *key
+                && matches!(
+                    managed.condition,
+                    ManagedCondition::Clean
+                        | ManagedCondition::MetadataChangedButContentClean { .. }
+                )
+                && selection_changed(&managed.record, entry) =>
+        {
+            ObservedArtifact::Managed(ManagedArtifact {
+                condition: ManagedCondition::Outdated,
+                ..managed
+            })
+        }
+        other => other,
+    }
+}
+
+fn selection_changed(record: &ArtifactRecord, entry: &ArtifactEntry<'_>) -> bool {
+    if record.linked || entry.source.deploy_mode() != DeployMode::Copy {
+        return false;
+    }
+    let history = matches!(
+        entry.item.materialization,
+        Materialization::WholeRoot { .. }
+    );
+    if record.history != history {
+        return true;
+    }
+    if history
+        || record.kind != RecordKind::Dir
+        || !matches!(
+            entry.item.materialization,
+            Materialization::CollapsedDir { .. }
+        )
+    {
+        return false;
+    }
+    let selected: BTreeSet<&Path> = entry
+        .item
+        .leaves
+        .iter()
+        .map(|leaf| Path::new(leaf.destination.as_str()))
+        .filter(|path| !path.components().any(|part| part.as_os_str() == ".git"))
+        .collect();
+    let recorded: BTreeSet<&Path> = record
+        .files
+        .iter()
+        .map(|file| file.path.as_path())
+        .collect();
+    selected != recorded
 }
