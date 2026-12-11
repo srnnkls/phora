@@ -346,3 +346,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.1.1]: https://github.com/srnnkls/phora/compare/0.1.0..0.1.1
 
 ## [Unreleased]
+
+## [0.7.0](https://github.com/srnnkls/phora/compare/v0.6.1...v0.7.0) - 2026-12-11
+
+### Bug Fixes
+
+- *(sync)* Removal through a linked target root, eject names, orphans by binding ([#167](https://github.com/srnnkls/phora/pull/167))
+- *(release)* Move release-plz to a version that pushes without git credentials ([#164](https://github.com/srnnkls/phora/pull/164))
+- *(sync)* Delete only what a record lists, and read it first ([#162](https://github.com/srnnkls/phora/pull/162))
+
+### Performance
+
+- *(sync)* Parse each record once and resolve each directory once ([#163](https://github.com/srnnkls/phora/pull/163))
+
+### Documentation
+
+- Add the registry study ([#165](https://github.com/srnnkls/phora/pull/165))
+
+### Miscellaneous Tasks
+
+- Drop loqui's forge package and its loqui-gate check ([#169](https://github.com/srnnkls/phora/pull/169))
+- Take the CI workflow and gate from loqui's common and forge packages ([#161](https://github.com/srnnkls/phora/pull/161))
+- Gate the default branch on one loqui-gate job ([#159](https://github.com/srnnkls/phora/pull/159))
+
+[0.7.0]: https://github.com/srnnkls/phora/compare/0.6.1..0.7.0
+
