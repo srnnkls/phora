@@ -254,3 +254,28 @@ fn a_copy_source_never_takes_the_pin_of_a_link_entry() {
         "the copy deploys the branch tip, not the working tree's HEAD"
     );
 }
+
+#[test]
+fn rebuild_registry_admits_a_link_source_the_lock_does_not_hold() {
+    let fixture = LinkSource::new();
+    fixture.configure("branch = \"main\"\ndeploy = \"link\"\n");
+    fixture.sync(&["--locked"]);
+    assert!(
+        !fixture.lock().contains("name = \"s\""),
+        "{}",
+        fixture.lock()
+    );
+    fs::remove_dir_all(fixture.root.join("state")).expect("lose the registry");
+    run_phora_ok(&fixture.root, &["rebuild-registry"]);
+
+    let output = run_phora(&fixture.root, &["sync", "--no-hooks", "--json"]);
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("artifact_skipped"), "{stdout}");
+    assert!(
+        fs::symlink_metadata(fixture.deployed())
+            .expect("deployed link")
+            .is_symlink()
+    );
+}
