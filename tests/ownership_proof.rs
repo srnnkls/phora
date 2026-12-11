@@ -937,6 +937,63 @@ fn a_rebuilt_link_record_does_not_authorise_replacing_the_link() {
     assert_eq!(fs::read_link(project.out("a.md")).expect("link"), mine);
 }
 
+#[test]
+fn an_edited_selection_redeploys_a_collapsed_copy_at_the_same_commit() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    project.bind("exclude = [\"skills/keep/notes.md\"]\n", "");
+
+    let narrowed = project.sync(&[]);
+
+    assert_eq!(applied(&narrowed, "updated"), names(&["skills"]));
+    assert!(!project.out("skills/keep/notes.md").exists());
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "k\n");
+    assert!(applied(&project.sync(&[]), "updated").is_empty());
+
+    project.bind("", "");
+
+    let widened = project.sync(&[]);
+
+    assert_eq!(applied(&widened, "updated"), names(&["skills"]));
+    assert_eq!(read(&project.out("skills/keep/notes.md")), "n\n");
+    assert!(applied(&project.sync(&[]), "updated").is_empty());
+}
+
+#[test]
+fn an_edited_file_survives_an_edited_selection_of_its_collapsed_copy() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+    fs::write(project.out("skills/keep/notes.md"), "mine\n").expect("local edit");
+    project.bind("exclude = [\"skills/keep/notes.md\"]\n", "");
+
+    let records = project.sync(&[]);
+
+    assert_eq!(conflicts(&records), names(&["skills"]));
+    assert_eq!(read(&project.out("skills/keep/notes.md")), "mine\n");
+
+    project.sync(&["--force"]);
+
+    assert!(!project.out("skills/keep/notes.md").exists());
+}
+
+#[test]
+fn switching_history_on_where_a_copy_holds_its_key_deploys_the_checkout() {
+    let project = Project::new(&[("a.md", "a\n"), ("s/x.md", "x\n")]);
+    project.bind("", "");
+    project.sync(&[]);
+    assert_eq!(read(&project.out("s/x.md")), "x\n");
+    project.bind("", "history = true\n");
+
+    let records = project.sync(&[]);
+
+    assert_eq!(applied(&records, "updated"), names(&["s"]));
+    assert!(project.out("s/.git").exists());
+    assert_eq!(read(&project.out("s/s/x.md")), "x\n");
+    assert!(applied(&project.sync(&[]), "updated").is_empty());
+}
+
 fn commit_upstream(project: &Project, path: &str, body: &str) {
     fs::write(project.source.join(path), body).expect("upstream edit");
     run_git(&project.source, &["add", "-A"]);
