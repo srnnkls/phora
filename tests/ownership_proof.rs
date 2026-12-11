@@ -1530,3 +1530,45 @@ fn unejecting_a_name_no_entry_holds_fails() {
     );
     assert_eq!(project.ejected(), names(&["a.md"]));
 }
+
+fn list_orphans(project: &Project) -> String {
+    let output = run_phora(&project.root, &["list", "--orphans"]);
+    assert!(output.status.success(), "phora list --orphans failed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_removed_binding_beside_another_of_its_source_is_an_orphan() {
+    let project = Project::tool();
+    let a = "[targets.t.sources.a]\nsource = \"s\"\ntake = [\"a.md\"]\n";
+    let b = "[targets.t.sources.b]\nsource = \"s\"\ntake = [\"tool/f.txt\"]\n";
+    project.configure("", &format!("{TARGET}\n{a}\n{b}"));
+    project.sync(&[]);
+    project.configure("", &format!("{TARGET}\n{a}"));
+
+    let plain = project.sync(&[]);
+
+    assert_eq!(warnings(&plain, "orphaned_records").len(), 1);
+    let listed = list_orphans(&project);
+    assert!(listed.contains("b/tool  out/tool"), "{listed}");
+    assert!(!listed.contains("a/a.md"), "{listed}");
+}
+
+#[test]
+fn removing_a_renamed_source_removes_what_its_binding_deployed() {
+    let project = Project::tool();
+    project.bind("", "");
+    project.sync(&[]);
+    let renamed = format!(
+        "version = 1\n\n[sources.s2]\npath = \"{}\"\nbranch = \"main\"\n\n\
+         {TARGET}\n[targets.t.sources.s]\nsource = \"s2\"\n",
+        project.source.display()
+    );
+    fs::write(project.root.join("phora.toml"), renamed).expect("config");
+
+    project.run(&["rm", "s2"]);
+
+    assert!(!project.out("a.md").exists());
+    assert!(!project.out("tool").exists());
+    assert!(project.record_files().is_empty());
+}

@@ -128,18 +128,26 @@ pub enum PrunePolicy {
     RemoveOrphansOf(PruneScope),
 }
 
-/// The records a scoped prune may remove: those deployed from `sources`, and every record under
-/// `targets` (the composed targets a removed transitive source rooted).
+/// The records a scoped prune may remove: those deployed from `sources`, those keyed by a binding
+/// identity `bindings` lists for their target, and every record under `targets` (the composed
+/// targets a removed transitive source rooted).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruneScope {
     pub sources: BTreeSet<String>,
+    pub bindings: BTreeMap<String, BTreeSet<String>>,
     pub targets: BTreeSet<String>,
 }
 
 impl PruneScope {
     #[must_use]
     pub fn covers(&self, record: &ArtifactRecord) -> bool {
-        self.sources.contains(record.source_name()) || self.targets.contains(&record.key.target)
+        let key = &record.key;
+        self.sources.contains(record.source_name())
+            || self
+                .bindings
+                .get(&key.target)
+                .is_some_and(|identities| identities.contains(&key.source))
+            || self.targets.contains(&key.target)
     }
 }
 

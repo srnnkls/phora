@@ -333,11 +333,18 @@ files.
 
 `source rm` also removes what the source deployed: after editing config it runs a
 sync whose `--prune` covers only that source's records, so its files, registry
-records, and history worktrees go and nothing else is pruned. A deployed file you
-changed locally is kept and reported like any other removal conflict. A source
-removed by editing `phora.toml` by hand leaves its deployments as orphans: `sync`
-reports them, `phora list --orphans` lists them, `phora sync --prune` removes them,
-and `phora rebuild-registry` forgets those whose files are already gone.
+records, and history worktrees go and nothing else is pruned. Its records are those of
+the bindings that named the source before the edit, also ones a binding deployed
+while the source had another name. A deployed file you changed locally is kept and
+reported like any other removal conflict. A source removed by editing `phora.toml` by
+hand leaves its deployments as orphans: `sync` reports them, `phora list --orphans`
+lists them, `phora sync --prune` removes them, and `phora rebuild-registry` forgets
+those whose files are already gone.
+
+A record is an orphan when its target no longer holds the binding that deployed it,
+judged by the binding's identity (the `[targets.<t>.sources]` key). Removing one of two
+bindings of a source orphans that binding's records alone; renaming the source a
+binding points at orphans nothing.
 
 A bare `phora add <url>` (no `--to`) deploys into the project: it ensures
 `[targets.default]` (path `.`, flat layout) and binds the source into it. Set
