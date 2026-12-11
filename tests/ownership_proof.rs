@@ -1436,3 +1436,60 @@ fn a_directory_holding_a_file_another_path_manages_is_not_reported_as_unmanaged(
     assert!(!project.out("real/d/a.md").exists());
     assert!(warnings(&pruned, "prune_kept_directory").is_empty());
 }
+
+/// Makes the project's `out` a link to a directory outside it, and returns that directory.
+fn link_target_root(project: &Project) -> PathBuf {
+    let real = project.outside("real");
+    fs::create_dir(&real).expect("real target directory");
+    symlink(&real, project.root.join("out")).expect("linked target root");
+    real
+}
+
+#[test]
+fn removals_follow_a_target_root_that_is_a_link() {
+    let project = Project::new(&[("a.md", "a\n"), ("b.md", "b\n"), ("tool/f.txt", "f\n")]);
+    let real = link_target_root(&project);
+    project.configure("", &format!("{TARGET}sources = [\"s\"]\n"));
+    project.sync(&[]);
+    run_git(&project.source, &["rm", "--quiet", "b.md"]);
+    run_git(&project.source, &["commit", "--quiet", "-m", "drop b"]);
+
+    project.run(&["update"]);
+
+    assert!(!real.join("b.md").exists());
+    assert_eq!(read(&real.join("a.md")), "a\n");
+
+    project.run(&["rm", "s"]);
+
+    assert!(!real.join("a.md").exists());
+    assert!(!real.join("tool").exists());
+    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_prune_follows_a_linked_directory_below_the_target_root() {
+    let project = Project::skills();
+    let real = project.outside("real");
+    fs::create_dir(&real).expect("user directory");
+    fs::create_dir(project.root.join("out")).expect("target directory");
+    symlink(&real, project.out("skills")).expect("user link");
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    assert_eq!(read(&real.join("keep/SKILL.md")), "k\n");
+    unbind(&project, "");
+
+    let pruned = project.sync(&["--prune"]);
+
+    assert_eq!(
+        applied(&pruned, "removed"),
+        names(&[
+            "skills/keep/SKILL.md",
+            "skills/keep/notes.md",
+            "skills/other/x.md"
+        ])
+    );
+    assert!(!real.join("keep").exists());
+    assert!(!real.join("other").exists());
+    assert!(is_symlink(&project.out("skills")));
+    assert!(project.record_files().is_empty());
+}

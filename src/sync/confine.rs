@@ -93,6 +93,18 @@ pub(super) fn confine_removal_destination(
     Ok(path)
 }
 
+/// Keeps a removal under `deploy_root` by its lexical path, without refusing a link on the way.
+pub(super) fn contain_removal_destination(
+    deploy_root: Option<&Path>,
+    dst: &Path,
+    protected: &ProtectedPathSet,
+) -> Result<PathBuf> {
+    match deploy_root {
+        Some(root) => confine_path(root, dst, protected),
+        None => Ok(dst.to_path_buf()),
+    }
+}
+
 pub(super) fn within_anchor(anchor: &Path, path: &Path) -> bool {
     starts_with_components(&normalize_lexical(path), &normalize_lexical(anchor))
 }
