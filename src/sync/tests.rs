@@ -14146,29 +14146,6 @@ fn sealed_offer_ejecting_a_source_dropped_artifact_unblocks_sync() {
     drop(src);
 }
 
-fn assert_sealed_offer_diagnostic(rendered: &str, target: &str, source: &str, artifact: &str) {
-    use crate::diagnostic::{MATCHED_AGAINST, REMEDY, SELECTION, TO_DEBUG};
-    for phrase in [SELECTION, MATCHED_AGAINST, REMEDY, TO_DEBUG] {
-        assert!(
-            rendered.contains(phrase),
-            "the sealed-offer rejection must render `{phrase}`; got:\n{rendered}"
-        );
-    }
-    for named in [target, source, artifact] {
-        assert!(
-            rendered.contains(named),
-            "the sealed-offer rejection must name `{named}` (target/binding/artifact); got:\n{rendered}"
-        );
-    }
-    assert!(
-        rendered.contains(&format!(
-            "to debug: phora explain {target} {source} {artifact}"
-        )),
-        "the sealed-offer rejection must point at the attribution command for the dropped \
-         artifact; got:\n{rendered}"
-    );
-}
-
 #[test]
 fn sealed_offer_take_subsetting_a_leaf_is_allowed_not_a_violation() {
     let fx = build_sync_fixture();
@@ -15792,15 +15769,6 @@ mod leaf_granular_deploy_tests {
     }
 
     #[cfg(unix)]
-    fn assert_link_d9_diagnostic(rendered: &str) {
-        assert_sealed_offer_diagnostic(rendered, "dest", "ed", "editor");
-        assert!(
-            rendered.contains("restore") && rendered.contains("eject"),
-            "a mutable-link D9 must retain restore/eject escape guidance; got:\n{rendered}"
-        );
-    }
-
-    #[cfg(unix)]
     fn expect_leaf_offer_link_drop_mirrored() {
         let fixture = RealGitLinkDropFixture::new(RealGitLinkSelection::LeafSpecificSourceOffer);
         fixture.delete_leaf_without_moving_head();
@@ -15870,13 +15838,9 @@ mod leaf_granular_deploy_tests {
         fixture.delete_leaf_without_moving_head();
         fixture.replace_link_with_real_dir();
 
-        let Err(error) = sync(&fixture.request(), &fixture.backend, &fixture.registry) else {
-            panic!(
-                "B21-R3-H1: persisted `link` != current HEAD SHA must never authorize deletion \
-                 of a directory that replaced the link under prune"
-            );
-        };
-        assert_link_d9_diagnostic(&error.to_string());
+        sync(&fixture.request(), &fixture.backend, &fixture.registry).expect(
+            "a directory that replaced a dropped link is a conflict of that artifact, not of the run",
+        );
         fixture.assert_replacement_preserved();
     }
 

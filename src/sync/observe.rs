@@ -315,7 +315,8 @@ fn adopt_undesired_record(
 }
 
 /// How the destination compares with what `orphan` recorded there: `Outdated` while it still
-/// holds that deployment, `Modified` once its files were edited, `None` for anything else.
+/// holds that deployment, a link reading what `orphan` recorded included, `Modified` once its
+/// files were edited, `None` for anything else.
 fn orphan_condition_at_destination(
     orphan: &ArtifactRecord,
     entry: &ArtifactEntry<'_>,
@@ -323,8 +324,10 @@ fn orphan_condition_at_destination(
 ) -> Result<Option<ManagedCondition>> {
     if orphan.linked {
         let linked = entry.source.deploy_mode() == DeployMode::Link
-            && std::fs::read_link(entry.artifact_dst)
-                .is_ok_and(|link| link == target::link_target(entry));
+            && std::fs::read_link(entry.artifact_dst).is_ok_and(|link| {
+                link == target::link_target(entry)
+                    || orphan.link_target.as_deref().map(Path::new) == Some(link.as_path())
+            });
         return Ok(linked.then_some(ManagedCondition::Outdated));
     }
     let observation = inspect(

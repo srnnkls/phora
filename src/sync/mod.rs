@@ -1630,7 +1630,6 @@ struct BindingOffer<'projection> {
     projected: &'projection crate::projection::model::BindingProjection,
     deploy_mode: DeployMode,
     ref_label: String,
-    live_root: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -1674,10 +1673,10 @@ impl SealedRecordPolicy {
 /// allowed. Only immutable-copy records may treat exclusion of every candidate by the current
 /// offer as intentional config narrowing, or exact current-commit equality as a projection-shape
 /// transition; both are left to reconciliation/prune. When commits differ, an immutable-copy
-/// record follows the moved pin and is dropped. A Link binding mirrors its live source: a
-/// linked record whose deployed path is still the symlink into that source, dangling or not, is a
-/// drop on every sync. Any other linked record without positive attribution remains ambiguous and
-/// seals, even when the current offer excludes every available candidate. `--prune` also admits
+/// record follows the moved pin and is dropped. A Link binding mirrors its live source: every
+/// linked record it no longer offers is a drop, and the removal judges what stands at its path. A
+/// record deployed in the other mode without positive attribution remains ambiguous and seals,
+/// even when the current offer excludes every available candidate. `--prune` also admits
 /// any record deployed in the other mode: switching between copy and link replaces the whole
 /// snapshot.
 fn validate_sealed_offer(
@@ -1719,7 +1718,6 @@ fn validate_sealed_offer(
                     projected: projected_binding,
                     deploy_mode: source.deploy_mode(),
                     ref_label: binding.effective_ref.to_string(),
-                    live_root: live_source_root(config, source)?,
                 },
             );
         }
@@ -1759,10 +1757,7 @@ fn validate_sealed_offer(
         if has_current_attribution || (policy.immutable_copy && !selection_admits_candidate) {
             continue;
         }
-        let mirrors_live_source = offer.deploy_mode == DeployMode::Link
-            && config.targets.get(&key.target).is_some_and(|target| {
-                links_into_source(record, target, offer.live_root.as_deref(), &source_paths)
-            });
+        let mirrors_live_source = offer.deploy_mode == DeployMode::Link && record.linked;
         if let Some(reason) = policy.drop_reason(mirrors_live_source) {
             dropped.push(DroppedRecord {
                 record: record.clone(),
@@ -1786,44 +1781,6 @@ fn validate_sealed_offer(
         }));
     }
     Ok(dropped)
-}
-
-fn live_source_root(config: &Config, source: &ParsedSource) -> Result<Option<PathBuf>> {
-    if source.deploy_mode() != DeployMode::Link {
-        return Ok(None);
-    }
-    let remote = source.resolved_remote(&config.hosts, crate::config::Protocol::Https)?;
-    let path = PathBuf::from(remote).join(source.offer().root().unwrap_or(Path::new("")));
-    let absolute = std::path::absolute(path)
-        .map_err(|error| Error::Sync(format!("resolve live source: {error}")))?;
-    confine::normalize_physical(&absolute).map(Some)
-}
-
-fn links_into_source(
-    record: &ArtifactRecord,
-    target: &crate::config::Target,
-    source_root: Option<&Path>,
-    source_paths: &BTreeSet<String>,
-) -> bool {
-    if !record.linked {
-        return false;
-    }
-    let Some(root) = source_root else {
-        return false;
-    };
-    let destination = prune::removal_destination(target, record);
-    let Ok(link) = std::fs::read_link(&destination) else {
-        return false;
-    };
-    let Ok(actual) = confine::normalize_physical_entry(
-        &destination.parent().unwrap_or(Path::new(".")).join(link),
-    ) else {
-        return false;
-    };
-    source_paths.iter().any(|source| {
-        confine::normalize_physical_entry(&root.join(source))
-            .is_ok_and(|expected| actual == expected)
-    })
 }
 
 fn record_source_paths(

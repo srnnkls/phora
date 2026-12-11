@@ -257,7 +257,7 @@ fn prune_preserves_a_generated_link_replaced_by_a_file() {
     let path = root.join("deployed/skills/code/obsolete.txt");
     fs::remove_file(&path).expect("remove old link");
     fs::write(&path, "user data").expect("replacement");
-    assert!(!phora_output(root, &["sync", "--prune"]).status.success());
+    phora(root, &["sync", "--prune"]);
     assert_eq!(
         fs::read_to_string(&path).expect("preserved replacement"),
         "user data"
@@ -280,7 +280,7 @@ fn prune_preserves_a_file_installed_by_pre_deploy_over_a_dangling_link() {
 }
 
 #[test]
-fn prune_does_not_infer_a_missing_link_after_the_source_root_changes() {
+fn prune_removes_a_link_reading_its_recorded_target_after_the_source_root_changes() {
     let fixture = generated_file_fixture();
     let root = fixture.path();
     fs::create_dir_all(root.join("build/codex/skills/code")).expect("new source root");
@@ -290,10 +290,14 @@ fn prune_does_not_infer_a_missing_link_after_the_source_root_changes() {
         .expect("config")
         .replace("root = \"claude\"", "root = \"codex\"");
     fs::write(config, body).expect("change root");
-    assert!(!phora_output(root, &["sync", "--prune"]).status.success());
-    assert!(
-        fs::symlink_metadata(root.join("deployed/skills/code/obsolete.txt"))
-            .expect("old link remains")
-            .is_symlink()
+    phora(root, &["sync", "--prune"]);
+    assert!(fs::symlink_metadata(root.join("deployed/skills/code/obsolete.txt")).is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("deployed/foreign.txt")).expect("foreign file"),
+        "keep me"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("deployed/skills/code/SKILL.md")).expect("skill"),
+        "Codex"
     );
 }

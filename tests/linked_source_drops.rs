@@ -216,20 +216,24 @@ fn sync_removes_a_live_link_the_linked_offer_no_longer_includes() {
 }
 
 #[test]
-fn sync_refuses_a_dropped_artifact_replaced_by_a_regular_file() {
+fn sync_keeps_a_dropped_artifact_replaced_by_a_regular_file_as_a_conflict() {
     let fixture = Fixture::new();
     std::fs::remove_file(fixture.package.join("rules/fas/b.md")).expect("drop upstream");
     std::fs::remove_file(fixture.deployed("b.md")).expect("unlink");
     write(&fixture.deployed("b.md"), "user edit\n");
 
-    let out = fixture.run(&["sync"]);
+    let out = fixture.succeeds(&["sync"]);
 
-    assert!(!out.status.success(), "sync must refuse");
     assert!(
-        stderr(&out).contains("a recorded artifact is no longer in the source's offer"),
+        stderr(&out).contains("keeping tropos-fas:b.md (no longer in the linked source's offer)"),
         "{}",
         stderr(&out)
     );
+    assert_eq!(
+        std::fs::read_to_string(fixture.deployed("b.md")).expect("user file kept"),
+        "user edit\n"
+    );
+    fixture.succeeds(&["sync", "--prune"]);
     assert_eq!(
         std::fs::read_to_string(fixture.deployed("b.md")).expect("user file kept"),
         "user edit\n"
@@ -243,12 +247,7 @@ fn eject_and_explain_address_a_transitive_target_by_its_printed_id() {
     std::fs::remove_file(fixture.package.join("rules/fas/b.md")).expect("drop upstream");
     std::fs::remove_file(fixture.deployed("b.md")).expect("unlink");
     write(&fixture.deployed("b.md"), "user edit\n");
-    let refused = fixture.run(&["sync"]);
-    assert!(
-        stderr(&refused).contains(&format!("phora explain {target} tropos-fas b.md")),
-        "{}",
-        stderr(&refused)
-    );
+    fixture.succeeds(&["sync"]);
 
     fixture.succeeds(&["explain", &target, "tropos-fas", "a.md"]);
     fixture.succeeds(&[
