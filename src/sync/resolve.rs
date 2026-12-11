@@ -4,7 +4,9 @@ use rayon::prelude::*;
 
 use crate::config::{Config, DeployMode, ParsedSource, Refspec, SourceMode};
 use crate::error::Result;
-use crate::lock::{LINK_DIGEST, Lock, LockedSource, encode_ref, entry_matches, ref_discriminator};
+use crate::lock::{
+    LINK_DIGEST, Lock, LockedSource, encode_ref, entry_matches, is_local_entry, ref_discriminator,
+};
 use crate::projection::offer::OfferSelection;
 use crate::source::{
     Commit, MirrorKey, NormalizedUrl, RefreshPlan, ResolvePolicy, ResolveRequest, ResolvedRevision,
@@ -200,6 +202,24 @@ fn locked_entry<'l>(
     effective_lock.and_then(|l| l.find_entry(&unit.name, discriminator.as_deref()))
 }
 
+/// The locks a run read, each the one the entries filed into it are written back to.
+#[derive(Clone, Copy, Default)]
+pub(super) struct LockHomes<'l> {
+    pub(super) base: Option<&'l Lock>,
+    pub(super) local: Option<&'l Lock>,
+    pub(super) local_names: Option<&'l BTreeSet<String>>,
+}
+
+impl<'l> LockHomes<'l> {
+    /// The lock an entry of `name` is written to.
+    fn of(self, name: &str, instance: Option<&str>) -> Option<&'l Lock> {
+        let local = self
+            .local_names
+            .is_some_and(|names| is_local_entry(name, instance, names));
+        if local { self.local } else { self.base }
+    }
+}
+
 fn link_entry(
     source: &ParsedSource,
     unit: &Unit,
@@ -231,6 +251,7 @@ fn resolve_unit(
     remotes: &BTreeMap<String, String>,
     instances: &BTreeMap<String, String>,
     effective_lock: Option<&Lock>,
+    homes: LockHomes<'_>,
     store: &dyn SourceStore,
     policy: SourcePolicy,
     unit: &Unit,
@@ -280,7 +301,8 @@ fn resolve_unit(
             }
         };
         let locked = if policy.requires_pins() {
-            locked_entry(source, unit, effective_lock).cloned()
+            let instance = instances.get(&unit.name).map(String::as_str);
+            locked_entry(source, unit, homes.of(&unit.name, instance)).cloned()
         } else {
             Some(link_entry(source, unit, git, &commit, instances))
         };
@@ -561,6 +583,7 @@ pub(super) fn resolve_sources(
     instances: &BTreeMap<String, String>,
     imports: &[ImportResolution],
     effective_lock: Option<&Lock>,
+    homes: LockHomes<'_>,
     store: &dyn SourceStore,
     policy: SourcePolicy,
     jobs: Option<usize>,
@@ -601,6 +624,7 @@ pub(super) fn resolve_sources(
                             remotes,
                             instances,
                             effective_lock,
+                            homes,
                             store,
                             policy,
                             unit,
@@ -654,6 +678,7 @@ pub fn resolve_sources_for_bench(
         &BTreeMap::new(),
         &[],
         effective_lock,
+        LockHomes::default(),
         store,
         policy,
         jobs,
