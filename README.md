@@ -283,7 +283,10 @@ phora preview --json        # machine-readable plan
 phora eject <artifact> --source <source> --target <target>
 phora uneject <artifact> --source <source> --target <target>
 # An ejection also covers artifacts nested above or below the named one, within its source.
+# It is stored under the name of the record found, however the name was spelled.
 # It ends with `uneject`, or when a prune forgets the record and nothing bound still matches it.
+# `eject` of an artifact the target does not manage, and `uneject` of one that is not
+# ejected, fail and change nothing.
 
 # Maintenance / debugging
 phora rebuild-registry      # reconstruct registry from lock + on-disk targets

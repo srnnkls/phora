@@ -1493,3 +1493,40 @@ fn a_prune_follows_a_linked_directory_below_the_target_root() {
     assert!(is_symlink(&project.out("skills")));
     assert!(project.record_files().is_empty());
 }
+
+#[test]
+fn an_ejection_holds_the_name_of_the_record_it_found() {
+    let project = Project::skills();
+    project.bind("", "");
+    project.sync(&[]);
+
+    project.eject("./skills");
+
+    assert_eq!(project.ejected(), names(&["skills"]));
+    commit_upstream(&project, "skills/keep/SKILL.md", "k2\n");
+    project.run(&["update"]);
+    assert_eq!(read(&project.out("skills/keep/SKILL.md")), "k\n");
+    project.run(&["uneject", "./skills", "--source", "s", "--target", "t"]);
+    assert_eq!(project.ejected(), names(&[]));
+}
+
+#[test]
+fn unejecting_a_name_no_entry_holds_fails() {
+    let project = Project::tool();
+    project.bind("", "");
+    project.sync(&[]);
+    project.eject("a.md");
+
+    let output = run_phora(
+        &project.root,
+        &["uneject", "nothing.md", "--source", "s", "--target", "t"],
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("s/nothing.md is not ejected in target t"),
+        "{stderr}"
+    );
+    assert_eq!(project.ejected(), names(&["a.md"]));
+}

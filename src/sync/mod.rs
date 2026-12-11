@@ -2154,7 +2154,7 @@ pub fn eject(
         ))
     })?;
     let deploy_root = prune::removal_destination(target_config, &record);
-    eject_artifact(&key, Some(&record), &deploy_root, backend, registry)
+    eject_artifact(&record.key, Some(&record), &deploy_root, backend, registry)
 }
 
 fn standalone_clone_blocks_uneject(
@@ -2266,15 +2266,27 @@ pub fn uneject(
     let Some(target_config) = config.targets.get(target) else {
         return Err(Error::Config(format!("unknown target: {target}")));
     };
-    let key = ArtifactKey {
+    let typed = ArtifactKey {
         target: target.to_owned(),
         source: source.to_owned(),
         artifact: artifact.to_owned(),
     };
-    if let Some(record) = registry.artifact(&key)? {
-        standalone_clone_blocks_uneject(target_config, &record)?;
+    let found = registry.artifact(&typed)?;
+    if let Some(record) = &found {
+        standalone_clone_blocks_uneject(target_config, record)?;
     }
+    let recorded = found.as_ref().map(|record| &record.key);
+    let names = |entry: &Ejection, key: &ArtifactKey| {
+        entry.source == key.source && entry.artifact == key.artifact
+    };
     let mut ejected = registry.ejections(target)?;
-    ejected.retain(|e| !(e.source == source && e.artifact == artifact));
+    let held = ejected.len();
+    ejected
+        .retain(|entry| !(names(entry, &typed) || recorded.is_some_and(|key| names(entry, key))));
+    if ejected.len() == held {
+        return Err(Error::StateStore(format!(
+            "{source}/{artifact} is not ejected in target {target}"
+        )));
+    }
     Ok(registry.save_ejections(target, &ejected)?)
 }
