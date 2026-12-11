@@ -90,6 +90,9 @@ pub struct LockedSource {
 /// The `resolved` value of a build source's entry.
 pub const BUILD_RESOLVED: &str = "build";
 
+/// The `digest` of a link source's entry, which pins no snapshot.
+pub const LINK_DIGEST: &str = "link:";
+
 /// Kind-tagged so `Branch("x")` and `Tag("x")` never collide.
 #[must_use]
 pub fn encode_ref(r: &Refspec) -> String {

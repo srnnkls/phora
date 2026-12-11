@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use crate::config::{Config, DeployMode, ParsedSource, Refspec, SourceMode};
 use crate::error::Result;
-use crate::lock::{Lock, LockedSource, encode_ref, entry_matches, ref_discriminator};
+use crate::lock::{LINK_DIGEST, Lock, LockedSource, encode_ref, entry_matches, ref_discriminator};
 use crate::projection::offer::OfferSelection;
 use crate::source::{
     Commit, MirrorKey, NormalizedUrl, RefreshPlan, ResolvePolicy, ResolveRequest, ResolvedRevision,
@@ -130,12 +130,13 @@ fn refresh_plan(
 }
 
 /// Outcome of resolving one unit, carrying its source-routing entry plus the
-/// `(name, encoded_ref) -> commit` pair for the resolved-commits map.
+/// `(name, encoded_ref) -> commit` pair for the resolved-commits map. A link source under
+/// `--locked` or `--frozen` carries the entry the lock already holds, if any.
 struct Resolved {
     name: String,
     encoded_ref: String,
     commit: String,
-    locked: LockedSource,
+    locked: Option<LockedSource>,
     source: ResolvedSource,
 }
 
@@ -172,7 +173,8 @@ fn revision_spec(refspec: &Refspec) -> Result<RevisionSpec> {
 }
 
 /// The lock entry that lets a unit skip fetch+resolve, or `None` when a fetch is
-/// required (no matching entry, or a refreshing policy).
+/// required (no matching entry, or a refreshing policy). A link source reads its working
+/// tree on every run, and the entry of a link source pins no commit of a copy.
 fn lock_hit<'l>(
     config: &Config,
     source: &ParsedSource,
@@ -180,14 +182,42 @@ fn lock_hit<'l>(
     effective_lock: Option<&'l Lock>,
     policy: SourcePolicy,
 ) -> Option<&'l LockedSource> {
-    if policy.refreshes() {
+    if policy.refreshes() || source.deploy_mode() == DeployMode::Link {
         return None;
     }
-    let discriminator = ref_discriminator(&unit.effective_ref, &source.refspec());
     let protocol = effective_protocol(source, config);
-    effective_lock
-        .and_then(|l| l.find_entry(&unit.name, discriminator.as_deref()))
+    locked_entry(source, unit, effective_lock)
+        .filter(|l| l.digest != LINK_DIGEST)
         .filter(|l| entry_matches(source, &unit.effective_ref, l, &config.hosts, protocol))
+}
+
+fn locked_entry<'l>(
+    source: &ParsedSource,
+    unit: &Unit,
+    effective_lock: Option<&'l Lock>,
+) -> Option<&'l LockedSource> {
+    let discriminator = ref_discriminator(&unit.effective_ref, &source.refspec());
+    effective_lock.and_then(|l| l.find_entry(&unit.name, discriminator.as_deref()))
+}
+
+fn link_entry(
+    source: &ParsedSource,
+    unit: &Unit,
+    git: &str,
+    commit: &str,
+    instances: &BTreeMap<String, String>,
+) -> LockedSource {
+    LockedSource {
+        name: unit.name.clone(),
+        git: git.to_owned(),
+        resolved: "link".to_owned(),
+        commit: commit.to_owned(),
+        digest: LINK_DIGEST.to_owned(),
+        config_digest: source.config_digest(),
+        r#ref: None,
+        instance: instances.get(&unit.name).cloned(),
+        build: None,
+    }
 }
 
 #[expect(
@@ -249,21 +279,16 @@ fn resolve_unit(
                 )));
             }
         };
+        let locked = if policy.requires_pins() {
+            locked_entry(source, unit, effective_lock).cloned()
+        } else {
+            Some(link_entry(source, unit, git, &commit, instances))
+        };
         return Ok(Some(Resolved {
             name: unit.name.clone(),
             encoded_ref: unit.encoded_ref.clone(),
-            commit: commit.clone(),
-            locked: LockedSource {
-                name: unit.name.clone(),
-                git: git.to_owned(),
-                resolved: "link".to_owned(),
-                commit,
-                digest: "link:".to_owned(),
-                config_digest: source.config_digest(),
-                r#ref: None,
-                instance: instances.get(&unit.name).cloned(),
-                build: None,
-            },
+            commit,
+            locked,
             source: source_resolution,
         }));
     }
@@ -298,7 +323,7 @@ fn resolve_unit(
         name: unit.name.clone(),
         encoded_ref: unit.encoded_ref.clone(),
         commit: commit.clone(),
-        locked: LockedSource {
+        locked: Some(LockedSource {
             name: unit.name.clone(),
             git: git.to_owned(),
             resolved,
@@ -308,7 +333,7 @@ fn resolve_unit(
             r#ref: discriminator,
             instance: instances.get(&unit.name).cloned(),
             build: None,
-        },
+        }),
         source: source_resolution,
     }))
 }
@@ -600,7 +625,9 @@ pub(super) fn resolve_sources(
                 entry.commit.clone(),
             );
             resolved_sources.insert((entry.name.clone(), entry.commit), entry.source);
-            routed.push((entry.name, entry.locked));
+            if let Some(locked) = entry.locked {
+                routed.push((entry.name, locked));
+            }
         }
         Ok(RoutedSources {
             locks: routed,

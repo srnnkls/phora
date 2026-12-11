@@ -296,6 +296,9 @@ fn rebuild_binding(run: &BindingRun<'_>, report: &mut RebuildReport) -> Result<(
         let artifact_dst = run.target.expanded_path().join(item.destination.as_str());
 
         if run.source.deploy_mode() == DeployMode::Link {
+            if std::fs::symlink_metadata(&artifact_dst).is_ok_and(|meta| !meta.is_symlink()) {
+                continue;
+            }
             rebuild_linked(
                 run.registry,
                 &run.binding.source,

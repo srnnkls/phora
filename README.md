@@ -377,6 +377,11 @@ The lock follows Cargo's contract: `sync` never moves an existing pin, and
 | `phora sync --locked` | like `sync`, but a source the lock does not pin is an error |
 | `phora sync --frozen` | like `--locked`, and fetches nothing; every pin must already be cached |
 
+A link source has no pin: every sync reads its working tree. A plain `sync` records
+the tree's current commit as `resolved = "link"`, and `--locked` and `--frozen` leave
+that entry, or its absence, as it is. An entry written for a link source never pins
+the same source once it deploys copies; its ref then resolves fresh.
+
 A pin belongs to a source's remote and ref. Editing the remote, URL, `branch`, `tag`,
 or `rev` resolves that source fresh on the next sync, as does a binding that names a
 new ref. Editing the selection — `include`, `exclude`, `root`, `allow_symlinks`,
@@ -1062,7 +1067,8 @@ Two guardrails apply:
 Linked artifacts sit outside the integrity model: their registry record carries
 a `linked` marker and no per-file hashes. `phora verify` skips them, drift detection
 never reports the content behind them modified, `phora list` shows them as `linked`, and
-`phora rebuild-registry` reconstructs the marker without hashing; a link such a record
+`phora rebuild-registry` reconstructs the marker without hashing, and only where a
+symlink or nothing stands, keeping the record of anything else; a link such a record
 describes is re-pointed only while it still reaches the source. Sync compares the
 link itself with its record: a regular file, a directory, or a re-pointed symlink in
 its place is a conflict (see [Conflicts](#conflicts)), and a link recorded for a
