@@ -1,45 +1,162 @@
+// Written by gens: the gate of the loqui common package, with the steps of every `hk.layers`
+// entry in `gens.ncl`.
 amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
-import ".loqui/hk/gate.pkl"
-import ".loqui/hk/languages.pkl"
 
-local rustGlob = List("src/**/*.rs", "tests/**/*.rs", "build.rs", "Cargo.toml", "Cargo.lock")
-local scrutGlob = List("src/**/*.rs", "tests/scrut/*.md", "tests/scrut/_setup.sh", "Cargo.toml", "Cargo.lock")
+import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+import "pkl:json"
 
-local fast = new Mapping<String, Step> {
-  ...languages.fast
-  ["fmt"] {
-    glob = rustGlob
-    check = "cargo fmt --check"
-    fix = "cargo fmt"
+// Steps every project runs: managed files as gens wrote them, one toolchain locally and in CI,
+// and sound workflows.
+local pins: Mapping<String, Config.Step> = new {
+  ["gens"] {
+    check = "gens sync --check"
+    fix = "gens sync"
   }
-  ["clippy"] {
-    glob = rustGlob
-    check = "cargo clippy --all-targets -- -D warnings"
+  ["tool-pins"] {
+    glob = List("mise.toml", "mise.*.toml", ".mise.toml", ".config/mise/**", ".tool-versions")
+    check = "uv run --quiet --script .loqui/check-pins.py"
   }
-  ["arch"] {
-    glob = List("src/**/*.rs", "scripts/arch-check.sh")
-    check = "./scripts/arch-check.sh ."
+  ["workflows"] {
+    glob = List(
+      ".github/workflows/**",
+      ".github/dependabot.yml",
+      ".github/dependabot.yaml",
+      ".github/jactionlint.yaml",
+      "**/action.yml",
+      "**/action.yaml"
+    )
+    // cargo-dist generates release.yml and rejects edits to it.
+    exclude = List(".github/workflows/release.yml")
+    check = "jactionlint {{files}}"
+    fix = "jactionlint --fix {{files}}"
   }
 }
 
-local heavy = new Mapping<String, Step> {
-  ...languages.heavy
-  ["test"] {
-    glob = rustGlob
-    check = "cargo test"
-  }
-  ["integration"] {
-    glob = scrutGlob
-    check = "mise run test-integration"
+// A push that updates the default branch `refs/remotes/<remote>/HEAD` names, or any push
+// without forge, whose ruleset requires CI before a merge.
+local remote = "split(hook_args, ' ')[0]"
+local remoteHead = #"\#(remote) + '/HEAD'"#
+local ruled = "exec_ok('test -f .loqui/forge/github.py')"
+local pushesUnguarded =
+  #"!\#(ruled) || exec_ok('git rev-parse -q --verify ' + \#(remoteHead)) && hook_stdin contains (' refs/heads/' + trim(exec('git rev-parse --abbrev-ref ' + \#(remoteHead)))[len(\#(remote)) + 1:] + ' ')"#
+
+local parser = new json.Parser { converters { [Listing] = (it) -> it.toList() } }
+local layers = parser.parse(data).toMap()
+
+local function stepsOf(of: Dynamic): Mapping<String, Config.Step> = new {
+  for (step, value in of.toMap()) {
+    [step] { ...value }
   }
 }
 
-local fixers = new Mapping<String, Step> {
-  ...languages.fixers
-  ["fmt"] {
-    glob = rustGlob
-    fix = "cargo fmt"
+local function group(name: String): Mapping<String, Config.Step> = stepsOf(layers[name])
+
+local own: Mapping<String, Config.Hook> = new {
+  for (name, hook in layers["hooks"].toMap()) {
+    [name] {
+      ...hook.toMap().remove("steps").toDynamic()
+      when (hook.toMap().containsKey("steps")) {
+        steps = stepsOf(hook.steps)
+      }
+    }
   }
 }
 
-hooks = gate.standard(fast, heavy, fixers)
+local quick = new Mapping<String, Config.Step> { ...pins; ...group("fast") }
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stage = true
+    fail_on_fix = true
+    // Checks read the working tree; stashing untracked files has corrupted worktrees.
+    stash = "none"
+    steps = quick
+  }
+  ["pre-push"] {
+    steps {
+      ["gate"] {
+        step_condition = pushesUnguarded
+        check = "hk check --all"
+      }
+    }
+  }
+  ["check"] {
+    steps = new Mapping<String, Config.Step> { ...quick; ...group("heavy") }
+  }
+  ["fix"] {
+    fix = true
+    steps = new Mapping<String, Config.Step> { ["gens"] = pins["gens"]; ...group("fixers") }
+  }
+  ...own
+}
+
+local data = ###"""
+{
+  "fast": {
+    "arch": {
+      "check": "./scripts/arch-check.sh .",
+      "glob": [
+        "src/**/*.rs",
+        "scripts/arch-check.sh"
+      ]
+    },
+    "clippy": {
+      "check": "cargo clippy --all-targets -- -D warnings",
+      "glob": [
+        "src/**/*.rs",
+        "tests/**/*.rs",
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
+    "fmt": {
+      "check": "cargo fmt --check",
+      "fix": "cargo fmt",
+      "glob": [
+        "src/**/*.rs",
+        "tests/**/*.rs",
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    }
+  },
+  "fixers": {
+    "fmt": {
+      "fix": "cargo fmt",
+      "glob": [
+        "src/**/*.rs",
+        "tests/**/*.rs",
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    }
+  },
+  "heavy": {
+    "integration": {
+      "check": "mise run test-integration",
+      "glob": [
+        "src/**/*.rs",
+        "tests/scrut/*.md",
+        "tests/scrut/_setup.sh",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
+    "test": {
+      "check": "cargo test",
+      "glob": [
+        "src/**/*.rs",
+        "tests/**/*.rs",
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    }
+  },
+  "hooks": {}
+}
+"""###
