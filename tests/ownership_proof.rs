@@ -1466,8 +1466,31 @@ fn removals_follow_a_target_root_that_is_a_link() {
     assert!(project.record_files().is_empty());
 }
 
+/// Asserts that a prune run with `args` removed nothing and refused all three skill files for
+/// `reason`.
+fn assert_skill_prune_refused(project: &Project, args: &[&str], reason: &str) {
+    let pruned = project.sync(args);
+
+    assert!(applied(&pruned, "removed").is_empty());
+    let refused = warnings(&pruned, "prune_refused");
+    assert_eq!(refused.len(), 3);
+    assert!(
+        refused.iter().all(|message| message.contains(reason)),
+        "{refused:?}"
+    );
+    assert_eq!(project.record_files().len(), 3);
+}
+
+const LINK_BELOW_ROOT: &str = "anchor ancestor is a symlink";
+
+/// Moves the deployed `skills` directory under `root` aside and links `skills` to `to`.
+fn replace_skills_with_link(project: &Project, root: &Path, to: &Path) {
+    fs::rename(root.join("skills"), project.outside("moved")).expect("move deployed skills");
+    symlink(to, root.join("skills")).expect("replacing link");
+}
+
 #[test]
-fn a_prune_follows_a_linked_directory_below_the_target_root() {
+fn a_prune_refuses_a_linked_directory_below_the_target_root() {
     let project = Project::skills();
     let real = project.outside("real");
     fs::create_dir(&real).expect("user directory");
@@ -1478,20 +1501,71 @@ fn a_prune_follows_a_linked_directory_below_the_target_root() {
     assert_eq!(read(&real.join("keep/SKILL.md")), "k\n");
     unbind(&project, "");
 
-    let pruned = project.sync(&["--prune"]);
+    assert_skill_prune_refused(&project, &["--prune"], LINK_BELOW_ROOT);
+    assert_skill_prune_refused(&project, &["--prune", "--force"], LINK_BELOW_ROOT);
 
-    assert_eq!(
-        applied(&pruned, "removed"),
-        names(&[
-            "skills/keep/SKILL.md",
-            "skills/keep/notes.md",
-            "skills/other/x.md"
-        ])
-    );
-    assert!(!real.join("keep").exists());
-    assert!(!real.join("other").exists());
+    assert_eq!(read(&real.join("keep/SKILL.md")), "k\n");
+    assert_eq!(read(&real.join("keep/notes.md")), "n\n");
+    assert_eq!(read(&real.join("other/x.md")), "x\n");
     assert!(is_symlink(&project.out("skills")));
-    assert!(project.record_files().is_empty());
+}
+
+#[test]
+fn a_deployed_directory_replaced_by_a_link_into_the_source_is_not_pruned_through() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    replace_skills_with_link(
+        &project,
+        &project.root.join("out"),
+        &project.source.join("skills"),
+    );
+    unbind(&project, "");
+
+    assert_skill_prune_refused(&project, &["--prune"], LINK_BELOW_ROOT);
+
+    assert_eq!(read(&project.source.join("skills/keep/SKILL.md")), "k\n");
+    assert_eq!(read(&project.source.join("skills/keep/notes.md")), "n\n");
+    assert_eq!(read(&project.source.join("skills/other/x.md")), "x\n");
+}
+
+#[test]
+fn a_deployed_directory_replaced_by_a_link_to_user_files_survives_a_forced_prune() {
+    let project = Project::skills();
+    let real = link_target_root(&project);
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    let notes = project.outside("notes");
+    fs::create_dir_all(notes.join("keep")).expect("user notes");
+    fs::write(notes.join("keep/SKILL.md"), "mine\n").expect("user skill");
+    fs::write(notes.join("keep/notes.md"), "my notes\n").expect("user notes file");
+    replace_skills_with_link(&project, &real, &notes);
+    unbind(&project, "");
+
+    assert_skill_prune_refused(&project, &["--prune", "--force"], LINK_BELOW_ROOT);
+
+    assert_eq!(read(&notes.join("keep/SKILL.md")), "mine\n");
+    assert_eq!(read(&notes.join("keep/notes.md")), "my notes\n");
+}
+
+#[test]
+fn a_target_root_linked_into_a_source_checkout_is_not_pruned_through() {
+    let project = Project::skills();
+    project.bind("", PER_LEAF);
+    project.sync(&[]);
+    fs::rename(project.root.join("out"), project.outside("moved")).expect("move deployed root");
+    symlink(&project.source, project.root.join("out")).expect("root linked into the source");
+    unbind(&project, "");
+
+    assert_skill_prune_refused(
+        &project,
+        &["--prune"],
+        "target root is a link into a source checkout",
+    );
+
+    assert_eq!(read(&project.source.join("skills/keep/SKILL.md")), "k\n");
+    assert_eq!(read(&project.source.join("skills/keep/notes.md")), "n\n");
+    assert_eq!(read(&project.source.join("skills/other/x.md")), "x\n");
 }
 
 #[test]

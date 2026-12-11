@@ -1282,7 +1282,8 @@ fn sync_workspace<R: StateStore>(
     let journal = open_sync_journal(input.lockless, compat_registry)?;
     let cwd = std::env::current_dir()
         .map_err(|e| Error::Sync(format!("resolve current dir for confinement: {e}")))?;
-    let protected = confine::ProtectedPathSet::resolve(&effective_config.paths, &cwd)?;
+    let protected = confine::ProtectedPathSet::resolve(&effective_config.paths, &cwd)?
+        .guarding_checkouts(remotes.values().map(String::as_str));
     let content_store =
         crate::paths::cache_root_for(effective_config.paths.cache.as_deref(), &cwd)?
             .join("content");

@@ -205,8 +205,8 @@ pub(crate) fn removal_destination(
 }
 
 /// Where removing `record` deletes. A composed target's removal is confined to its anchor and
-/// follows no link; any other target's stays under its recorded deploy root and, as its deploy
-/// does, follows links the user placed at or below that root.
+/// follows no link; any other target's stays under its recorded deploy root and follows a link
+/// only at the target's configured root, which every deploy writes through too.
 pub(crate) fn removal_path(
     target: &crate::config::Target,
     record: &ArtifactRecord,
@@ -214,7 +214,8 @@ pub(crate) fn removal_path(
 ) -> Result<PathBuf> {
     let dst = removal_destination(target, record);
     if target.confine.is_none() && !super::target::is_composed_target(&record.key.target) {
-        return super::confine::contain_removal_destination(
+        return super::confine::confine_target_removal(
+            &target.expanded_path(),
             record.deploy_root.as_deref().map(Path::new),
             &dst,
             protected,

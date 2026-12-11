@@ -440,10 +440,12 @@ A symlinked directory you keep inside a target makes two paths one place. A remo
 follows such links before it deletes: a retiring file that a live artifact reaches by
 another path is that artifact's and stays.
 
-A target whose path is a symlink, or that holds a symlinked directory, is deployed
-through the link, and removals follow it to the same place: `--prune`, `source rm` and
-an artifact removed upstream delete there as at a plain path, within the target's
-recorded root. A composed target follows no link (see [Confinement](#confinement)).
+A target whose path is a symlink is deployed through the link, and removals follow it
+to the same place: `--prune`, `source rm` and an artifact removed upstream delete there
+as at a plain path, within the target's recorded root. Only the target's path itself is
+followed: a removal through a symlinked directory below it is refused, also with
+`--force`, and so is one through a target path that links into a source's local
+checkout. A composed target follows no link (see [Confinement](#confinement)).
 
 ### Conflicts
 
