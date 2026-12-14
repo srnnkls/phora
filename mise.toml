@@ -7,8 +7,7 @@ actionlint = "1.7.12"
 git-cliff = "2.13.1"
 cargo-dist = "0.32.0"
 release-plz = "0.3.159"
-"github:srnnkls/gens" = "0.1.12"
-jactionlint = "2.7.0"
+jactionlint = "2.7.1"
 shellcheck = "0.11.0"
 uv = "0.13.9"
 
@@ -49,29 +48,13 @@ run = [
   "export PATH=\"$PWD/target/release:$PATH\"; printf '%s\\n' tests/scrut/*.md | xargs -P0 -n1 scrut test",
 ]
 
-[tasks."loqui:check"]
-description = "Run every loqui gate: format, lint, type check, tests"
-run = "hk check --all"
-
-[tasks."loqui:check-pins"]
-description = "Fail when a tool the project's mise config requests names no exact version"
-run = "uv run --quiet --script .loqui/check-pins.py"
-
-[tasks."loqui:ci"]
-description = "Run the CI workflow on the pushed commit or HEAD, its Linux jobs in a fresh container"
-run = "bash .loqui/replay-ci.sh"
-
-[tasks."loqui:fix"]
-description = "Apply loqui formatters and fixers"
-run = "hk fix --all"
-
-[tasks."loqui:update"]
-description = "Move the loqui packages to their latest commit, then gate"
-run = "gens update && hk check --all"
-
-[tasks."loqui:verify"]
-description = "Fail when managed loqui files drifted from the pinned packages"
-run = "gens sync --check"
+[tasks."loqui:gens"]
+description = "Install gens globally at the release gens.lock pins for the gens registry"
+run = '''
+version=$(sed -n '/^ *gens = {$/,/^ *},$/s/^ *tag = "v\([^"]*\)".*/\1/p' gens.lock)
+test -n "$version" || { echo 'loqui:gens: gens.lock pins no tag for the gens registry' >&2; exit 1; }
+mise use -g "github:srnnkls/gens@$version"
+'''
 
 [hooks]
 postinstall = "hk install --mise"
