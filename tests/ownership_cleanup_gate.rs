@@ -2594,7 +2594,7 @@ fn write_fixture(path: &Path, body: &[u8]) {
 
 fn fixture_git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let output = Command::new("git")
+    let output = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -5,7 +5,6 @@
 
 use std::error::Error as StdError;
 use std::path::Path;
-use std::process::Command;
 use std::str::FromStr;
 
 use phora::error::Error;
@@ -178,7 +177,7 @@ mod common;
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

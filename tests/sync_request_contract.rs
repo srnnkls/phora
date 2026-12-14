@@ -125,7 +125,15 @@ impl ConflictResolver for SpyResolver {
 }
 
 fn git(cwd: &std::path::Path, args: &[&str]) {
-    let output = Command::new("git")
+    let names = Command::new("git")
+        .args(["rev-parse", "--local-env-vars"])
+        .output()
+        .expect("list git's repository variables");
+    let mut command = Command::new("git");
+    for name in String::from_utf8_lossy(&names.stdout).lines() {
+        command.env_remove(name);
+    }
+    let output = command
         .args(args)
         .current_dir(cwd)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

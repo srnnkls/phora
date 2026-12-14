@@ -1,7 +1,6 @@
 //! A projection warning reaches the report once, including when a gate stops the deploy.
 
 use std::path::Path;
-use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -18,7 +17,7 @@ mod common;
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let output = Command::new("git")
+    let output = common::git_command()
         .current_dir(cwd)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
