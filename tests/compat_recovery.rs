@@ -19,7 +19,6 @@
 use std::fmt::Write as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use phora::sync::apply::{apply_artifact, copy_tree, link_artifact};
@@ -30,6 +29,8 @@ use phora::sync::state::{
     StateError, StateStore,
 };
 use tempfile::TempDir;
+
+mod common;
 
 /// The unmoved production baseline this matrix is pinned against (INV-9). HEAD has moved
 /// past it with test-only commits, so regeneration guards on production parity rather
@@ -80,7 +81,7 @@ fn line_diff(old: &str, new: &str) -> String {
 /// `true` iff production (`src/`, `Cargo.toml`, `Cargo.lock`) is byte-identical to the
 /// pinned baseline. `None` when git cannot answer, so regeneration fails closed.
 fn production_matches_baseline() -> Option<bool> {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args([
             "diff",
             "--quiet",
@@ -104,7 +105,7 @@ fn production_matches_baseline() -> Option<bool> {
 /// `Some(reason)` when the production pathspec carries any uncommitted change or git cannot
 /// answer, so regeneration fails closed. `None` only when git confirms production is clean.
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = match Command::new("git")
+    let out = match common::git_command()
         .args([
             "status",
             "--porcelain",

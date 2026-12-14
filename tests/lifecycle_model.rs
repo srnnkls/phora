@@ -1042,7 +1042,7 @@ fn registered_worktrees(mirrors: &Path) -> String {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "git"))
         .map(|mirror| {
-            let output = std::process::Command::new("git")
+            let output = common::git_command()
                 .arg("-C")
                 .arg(&mirror)
                 .args(["worktree", "list"])

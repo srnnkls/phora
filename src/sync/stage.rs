@@ -531,7 +531,6 @@ fn materialize_symlink(out_path: &Path, target: &[u8]) -> Result<()> {
 mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
-    use std::process::Command;
 
     use tempfile::TempDir;
 
@@ -596,7 +595,7 @@ mod tests {
     ) -> std::process::Output {
         crate::sync::state::locking::assert_git_sandboxed(cwd);
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let out = Command::new("git")
+        let out = crate::sync::state::locking::git_command()
             .args(args)
             .current_dir(cwd)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

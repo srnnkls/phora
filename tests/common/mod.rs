@@ -2,6 +2,27 @@
 
 use std::path::Path;
 
+/// A `git` command without the repository variables a calling git exports, so fixture git run
+/// under a hook acts on its own directory instead of the hook's repository.
+pub fn git_command() -> std::process::Command {
+    static LOCAL_ENV_VARS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let names = LOCAL_ENV_VARS.get_or_init(|| {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .expect("list git's repository variables");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    });
+    let mut command = std::process::Command::new("git");
+    for name in names {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Refuse fixture git outside the temp sandbox, so it can never write a real repo.
 pub fn assert_sandboxed(cwd: &Path) {
     let sandbox = std::env::temp_dir();
@@ -18,7 +39,7 @@ pub fn assert_sandboxed(cwd: &Path) {
 /// Runs fixture git in `directory` with an isolated config and a fixed identity.
 pub fn run_git(directory: &Path, args: &[&str]) {
     assert_sandboxed(directory);
-    let output = std::process::Command::new("git")
+    let output = git_command()
         .current_dir(directory)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

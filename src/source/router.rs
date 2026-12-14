@@ -93,7 +93,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
-    use std::process::Command;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -180,7 +179,7 @@ mod tests {
     fn run_git(cwd: &Path, args: &[&str]) {
         crate::sync::state::locking::assert_git_sandboxed(cwd);
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let out = Command::new("git")
+        let out = crate::sync::state::locking::git_command()
             .args(args)
             .current_dir(cwd)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -212,7 +211,7 @@ mod tests {
         run_git(p, &["commit", "-m", "initial"]);
         let head = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            let out = Command::new("git")
+            let out = crate::sync::state::locking::git_command()
                 .args(["rev-parse", "HEAD"])
                 .current_dir(p)
                 .output()

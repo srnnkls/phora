@@ -5,8 +5,10 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
+mod common;
+
 fn git(root: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = common::git_command()
         .args(args)
         .current_dir(root)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
