@@ -1,3 +1,7 @@
+---
+shell: tests/scrut/fixture
+---
+
 # Phora Selection Model
 
 End-to-end acceptance for the redesigned selection model: the source publishes an
@@ -9,21 +13,16 @@ rename whose destination escapes the deploy root is rejected, binding-level scop
 offline diagnostics commands — `phora explain` and `phora preview` — attribute the
 offer/take decision and surface no-match warnings.
 
-The suite is hermetic: `isolate_state` redirects `HOME` and the XDG cache/state
-roots into scrut's per-document tempdir. It bootstraps a git source with the
-shared `make_git_source` helper, so its commit (`ca94c83b`) and content digests
-are byte-stable. Each binding's config is written with `seed_selection` (source
-`dotfiles` plus a `home` target), and output is piped through `normalize`, which
-collapses the tempdir prefix to `<ROOT>`.
+The suite's shell pins git's author and committer dates, so the fixture source's
+commit (`1baa37ad`) and content digests are byte-stable. Each scenario writes a
+`phora.toml` binding source `dotfiles` into a `home` target.
 
 ## Setup
 
-Source the helpers, isolate state, and build the fixture source repo (an
-`editor/`, a `lint/`, and a few loose root files).
+The fixture source repo holds an `editor/`, a `lint/`, and a few loose root files.
 
 ```scrut
-$ source "$TESTDIR"/_setup.sh && isolate_state && repo="$(make_git_source proj)" && echo ready
-ready
+$ mkdir -p src-proj/editor/lua src-proj/lint src-proj/.config && echo '-- init' > src-proj/editor/init.lua && echo 'return {}' > src-proj/editor/lua/opts.lua && echo '[rules]' > src-proj/lint/rules.toml && echo 'loose root file' > src-proj/README.md && echo '{"k":1}' > src-proj/.config/settings.json && git init -q src-proj && git -C src-proj add -A && git -C src-proj commit -q -m fixture
 ```
 
 ## A `take` subset deploys only the named leaves
@@ -34,25 +33,42 @@ stays out. This is the offer-then-subset split: the source decides what is *on
 offer*, the binding decides what is *taken*.
 
 ```scrut
-$ reset_deploy && seed_selection "$repo" "" 'take = ["editor/init.lua", { "lint/rules.toml" = "lint/local.toml" }]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/init.lua", { "lint/rules.toml" = "lint/local.toml" }]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src-proj @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  2 added
     + editor/init.lua
     + lint/local.toml
 
-✓ Synced 1 target · 2 added · <T>
+✓ Synced 1 target · 2 added · * (glob)
 ```
 
 `phora list` shows exactly the two taken leaves as deployed artifacts — the
 renamed leaf appears under its destination name.
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   dotfiles/editor/init.lua  ✓ clean
   dotfiles/lint/local.toml  ✓ clean
@@ -63,7 +79,7 @@ Only the taken files land on disk: `editor/init.lua` kept at identity and
 offered-but-not-taken leaf (`editor/lua/opts.lua`) never deploys.
 
 ```scrut
-$ test -f "$PWD/target-home/editor/init.lua" && test -f "$PWD/target-home/lint/local.toml" && test ! -e "$PWD/target-home/editor/lua/opts.lua" && test ! -e "$PWD/target-home/lint/rules.toml" && echo subset
+$ test -f target-home/editor/init.lua && test -f target-home/lint/local.toml && test ! -e target-home/editor/lua/opts.lua && test ! -e target-home/lint/rules.toml && echo subset
 subset
 ```
 
@@ -74,22 +90,40 @@ everything the offer exposes, while `take = []` keeps the offer intact yet selec
 no leaf, so the binding deploys no artifacts.
 
 ```scrut
-$ reset_deploy && seed_selection "$repo" 'include = ["editor", "lint"]' 'take = []' && phora sync 2>&1 | normalize
-phora sync  ~
+$ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor", "lint"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = []
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src-proj @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  up to date
 
-✓ Up to date · 1 target · <T>
+✓ Up to date · 1 target · * (glob)
 ```
 
 `phora list` reports the target as empty.
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   (nothing deployed — run `phora sync`)
 ```
@@ -100,7 +134,7 @@ take are separate decisions: the source still offers `editor`/`lint`, the bindin
 just takes none of it.
 
 ```scrut
-$ phora explain home dotfiles 2>&1 | normalize
+$ phora explain home dotfiles 2>&1
 dotfiles under home
   editor/init.lua: dropped by a narrowing take (not taken)
   editor/lua/opts.lua: dropped by a narrowing take (not taken)
@@ -110,7 +144,7 @@ dotfiles under home
 The target tree is left empty.
 
 ```scrut
-$ test -z "$(ls -A "$PWD/target-home")" && echo empty
+$ test -z "$(ls -A target-home)" && echo empty
 empty
 ```
 
@@ -122,22 +156,40 @@ and leaves its sibling in place — the prune is leaf-granular, never wholesale
 (RQ-5 / SMR-033).
 
 ```scrut
-$ reset_deploy && seed_selection "$repo" 'include = ["editor/init.lua", "lint/rules.toml"]' 'take = ["editor/init.lua", "lint/rules.toml"]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor/init.lua", "lint/rules.toml"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/init.lua", "lint/rules.toml"]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src-proj @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  2 added
     + editor
     + lint
 
-✓ Synced 1 target · 2 added · <T>
+✓ Synced 1 target · 2 added · * (glob)
 ```
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   dotfiles/editor  ✓ clean
   dotfiles/lint  ✓ clean
@@ -147,21 +199,39 @@ Narrow the take to keep only `editor/init.lua`, then prune. The now-unselected
 `lint` artifact is reported as pruned; the `editor` sibling is untouched.
 
 ```scrut
-$ seed_selection "$repo" 'include = ["editor/init.lua", "lint/rules.toml"]' 'take = ["editor/init.lua"]' && phora sync --prune 2>&1 | normalize
-phora sync  ~
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor/init.lua", "lint/rules.toml"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/init.lua"]
+> TOML
+```
+
+```scrut
+$ phora sync --prune 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  cached <T>
+  ✓ dotfiles  local */src-proj @ main  cached * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 removed
     - lint
 
-✓ Synced 1 target · 1 removed · 1 unchanged · <T>
+✓ Synced 1 target · 1 removed · 1 unchanged · * (glob)
 ```
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   dotfiles/editor  ✓ clean
 ```
@@ -169,7 +239,7 @@ home:
 The pruned leaf's file is gone; the kept sibling remains on disk.
 
 ```scrut
-$ test -f "$PWD/target-home/editor/init.lua" && test ! -e "$PWD/target-home/lint/rules.toml" && echo pruned-one
+$ test -f target-home/editor/init.lua && test ! -e target-home/lint/rules.toml && echo pruned-one
 pruned-one
 ```
 
@@ -181,38 +251,91 @@ against:` < `remedy:` < `to debug:` — and the kernel take rejection renders th
 literal `phora explain <target> <source> <path>` debug placeholder (SMR-063).
 
 ```scrut
-$ seed_selection "$repo" "" 'take = [{ "editor/init.lua" = "../escape.lua" }]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = [{ "editor/init.lua" = "../escape.lua" }]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  cached <T>
+  ✓ dotfiles  local */src-proj @ main  cached * (glob)
 error: sync error: selection: ../escape.lua — rename destination is not a portable relative path
 matched against: the deploy root
 remedy: use a forward-slashed relative path inside the deploy root
 to debug: phora explain <target> <source> <path>
+[1]
 ```
 
 The same rejection guards every cross-platform escape. An absolute destination is
 rejected with a non-zero exit code.
 
 ```scrut
-$ seed_selection "$repo" "" 'take = [{ "editor/init.lua" = "/abs/escape.lua" }]' && phora sync >/dev/null 2>&1; echo "exit=$?"
-exit=1
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = [{ "editor/init.lua" = "/abs/escape.lua" }]
+> TOML
+```
+
+```scrut
+$ phora sync >/dev/null 2>&1
+[1]
 ```
 
 A reserved DOS device name (inert on Unix, a device on Windows) is rejected
 identically.
 
 ```scrut
-$ seed_selection "$repo" "" 'take = [{ "editor/init.lua" = "NUL" }]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = [{ "editor/init.lua" = "NUL" }]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  cached <T>
+  ✓ dotfiles  local */src-proj @ main  cached * (glob)
 error: sync error: selection: NUL — rename destination is not a portable relative path
 matched against: the deploy root
 remedy: use a forward-slashed relative path inside the deploy root
 to debug: phora explain <target> <source> <path>
+[1]
 ```
 
 ## Binding-level scope is rejected with a redirect
@@ -223,21 +346,57 @@ Scope is owned by the source, not the binding. A binding carrying `root`,
 table. Each rejection renders the structured diagnostic phrases.
 
 ```scrut
-$ seed_selection "$repo" "" 'include = ["editor"]' && phora sync 2>&1 | normalize
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> include = ["editor"]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
 error: config error: selection: include — binding-level scope is removed
 matched against: binding `dotfiles` of target `home`
 remedy: move `include` to the source offer on `[sources.dotfiles]`; scope is owned by the source, not the binding
 to debug: phora explain home dotfiles
+[1]
 ```
 
 A binding-level `map` redirects to the binding's `take` instead.
 
 ```scrut
-$ seed_selection "$repo" "" 'map = { "a/X.md" = "a/x.md" }' && phora sync 2>&1 | normalize
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> map = { "a/X.md" = "a/x.md" }
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
 error: config error: selection: map — binding-level scope is removed
 matched against: binding `dotfiles` of target `home`
 remedy: rename via the binding's `take`; binding-level `map` is gone, e.g. `take = [{ "old" = "new" }]`
 to debug: phora explain home dotfiles
+[1]
 ```
 
 ## A non-offered `take` literal is rejected with a suggestion
@@ -247,16 +406,35 @@ does not expose is rejected — with a `did you mean:` suggesting the nearest of
 leaf, and the kernel debug placeholder.
 
 ```scrut
-$ seed_selection "$repo" 'include = ["editor", "lint"]' 'take = ["editor/init.lus"]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor", "lint"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/init.lus"]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  cached <T>
+  ✓ dotfiles  local */src-proj @ main  cached * (glob)
 error: sync error: selection: editor/init.lus — not present in the offer; `take` may not widen the offer
 matched against: the offer set
 did you mean: editor/init.lua
 remedy: name a leaf the source offers, or add it to the source's include
 to debug: phora explain <target> <source> <path>
+[1]
 ```
 
 ## `phora explain` attributes the offer and the take
@@ -266,24 +444,42 @@ include that offered a path and how `take` resolves it. Here the source offers
 leaf-pattern includes and the binding renames one leaf, collapses another.
 
 ```scrut
-$ reset_deploy && seed_selection "$repo" 'include = ["editor/*.lua", "lint/*.toml"]' 'take = ["editor/init.lua", { "lint/rules.toml" = "lint/local.toml" }]' && phora sync 2>&1 | normalize
-phora sync  ~
+$ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor/*.lua", "lint/*.toml"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/init.lua", { "lint/rules.toml" = "lint/local.toml" }]
+> TOML
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src-proj @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  2 added
     + editor
     + lint/local.toml
 
-✓ Synced 1 target · 2 added · <T>
+✓ Synced 1 target · 2 added · * (glob)
 ```
 
 A renamed leaf is attributed to its include and shows its `src -> dest` mapping.
 
 ```scrut
-$ phora explain home dotfiles lint/rules.toml 2>&1 | normalize
+$ phora explain home dotfiles lint/rules.toml 2>&1
 dotfiles under home
   offer: `lint/rules.toml` allowed by include `lint/*.toml`
   take: renamed `lint/rules.toml` -> `lint/local.toml`
@@ -293,7 +489,7 @@ A path outside the offer is reported as such, with a `did you mean:` suggesting 
 nearest offered leaf.
 
 ```scrut
-$ phora explain home dotfiles editor/init.lus 2>&1 | normalize
+$ phora explain home dotfiles editor/init.lus 2>&1
 dotfiles under home
   offer: `editor/init.lus` is outside the offer
   did you mean: editor/init.lua
@@ -306,10 +502,32 @@ collapses the wholly-taken `editor/` dir into one artifact, renames a lint leaf,
 and carries a no-match glob whose warning suggests the nearest leaf.
 
 ```scrut
-$ reset_deploy && seed_selection "$repo" 'include = ["editor", "lint"]' 'take = ["editor/**", { "lint/rules.toml" = "lint/local.toml" }, "editor/nonexist*.lua"]' && phora sync >/dev/null 2>&1; phora preview 2>&1 | normalize
-home -> <ROOT>/target-home
-  dotfiles@ca94c83b editor/ -> <ROOT>/target-home/editor
-  dotfiles@ca94c83b lint/rules.toml -> lint/local.toml -> <ROOT>/target-home/lint/local.toml
+$ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "$PWD/src-proj"
+> branch = "main"
+> include = ["editor", "lint"]
+> 
+> [targets.home]
+> path = "$PWD/target-home"
+> layout = "flat"
+> 
+> [targets.home.sources.dotfiles]
+> take = ["editor/**", { "lint/rules.toml" = "lint/local.toml" }, "editor/nonexist*.lua"]
+> TOML
+```
+
+```scrut
+$ phora sync >/dev/null 2>&1
+```
+
+```scrut
+$ phora preview 2>&1
+home -> */target-home (glob)
+  dotfiles@1baa37ad editor/ -> */target-home/editor (glob)
+  dotfiles@1baa37ad lint/rules.toml -> lint/local.toml -> */target-home/lint/local.toml (glob)
   warning: dotfiles take `editor/nonexist*.lua` matched no offered leaf
     did you mean: editor/init.lua
 ```
@@ -318,12 +536,12 @@ With `--files` the collapsed dir lists the children it folds in, alongside the
 renamed leaf's deployed file; the rename and the warning stay.
 
 ```scrut
-$ phora preview --files 2>&1 | normalize
-home -> <ROOT>/target-home
-  dotfiles@ca94c83b editor/ -> <ROOT>/target-home/editor
+$ phora preview --files 2>&1
+home -> */target-home (glob)
+  dotfiles@1baa37ad editor/ -> */target-home/editor (glob)
     init.lua
     lua/opts.lua
-  dotfiles@ca94c83b lint/rules.toml -> lint/local.toml -> <ROOT>/target-home/lint/local.toml
+  dotfiles@1baa37ad lint/rules.toml -> lint/local.toml -> */target-home/lint/local.toml (glob)
     local.toml
   warning: dotfiles take `editor/nonexist*.lua` matched no offered leaf
     did you mean: editor/init.lua

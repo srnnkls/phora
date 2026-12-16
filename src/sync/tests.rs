@@ -1,7 +1,6 @@
 use super::*;
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -125,12 +124,9 @@ fn resolved_worktree_map(store: &dyn SourceStore, name: &str, root: &Path) -> Re
 fn run_git(cwd: &Path, args: &[&str]) {
     crate::sync::state::locking::assert_git_sandboxed(cwd);
     let _serial = crate::sync::state::locking::guard_git_fork();
-    let out = Command::new("git")
+    let out = crate::sync::state::locking::fixture_git()
         .args(args)
         .current_dir(cwd)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
         .env("GIT_COMMITTER_DATE", "@1700000000 +0000")
         .output()
@@ -148,7 +144,7 @@ fn run_git(cwd: &Path, args: &[&str]) {
 )]
 fn rev_parse(cwd: &Path, rev: &str) -> String {
     let _serial = crate::sync::state::locking::guard_git_fork();
-    let out = Command::new("git")
+    let out = crate::sync::state::locking::fixture_git()
         .args(["rev-parse", rev])
         .current_dir(cwd)
         .output()
@@ -160,12 +156,9 @@ fn rev_parse(cwd: &Path, rev: &str) -> String {
 fn git_show_path(cwd: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
     let _serial = crate::sync::state::locking::guard_git_fork();
     let spec = format!("{commit}:{path}");
-    let output = Command::new("git")
+    let output = crate::sync::state::locking::fixture_git()
         .args(["show", spec.as_str()])
         .current_dir(cwd)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("run git show for fixture premise");
     if output.status.success() {

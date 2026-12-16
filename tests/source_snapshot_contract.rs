@@ -34,12 +34,9 @@ fn write(path: &Path, body: &[u8]) {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .current_dir(cwd)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
         .env("GIT_COMMITTER_DATE", "@1800000000 +0000")
         .output()
@@ -52,7 +49,7 @@ fn git(cwd: &Path, args: &[&str]) {
 }
 
 fn rev_parse_head(cwd: &Path) -> String {
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .current_dir(cwd)
         .args(["rev-parse", "HEAD"])
         .output()
@@ -112,7 +109,7 @@ fn line_diff(old: &str, new: &str) -> String {
 }
 
 fn current_head() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .args(["rev-parse", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -124,7 +121,7 @@ fn current_head() -> Option<String> {
 }
 
 fn tracked_worktree_is_dirty() -> Option<String> {
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .args(["status", "--porcelain", "--untracked-files=no"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

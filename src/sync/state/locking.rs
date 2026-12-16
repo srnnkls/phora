@@ -52,6 +52,36 @@ pub fn assert_git_sandboxed(cwd: &Path) {
     );
 }
 
+/// Fixture `git` without the repository variables a git hook exports, such as `GIT_DIR`,
+/// and without the user's or system's git config.
+///
+/// # Panics
+///
+/// Panics when `git rev-parse --local-env-vars` cannot run.
+#[cfg(test)]
+pub fn fixture_git() -> std::process::Command {
+    static LOCAL_ENV_VARS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let local_env_vars = LOCAL_ENV_VARS.get_or_init(|| {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .expect("git lists its repository variables");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    });
+    let mut command = std::process::Command::new("git");
+    for variable in local_env_vars {
+        command.env_remove(variable);
+    }
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
 impl FileStateStore {
     /// Retries while the dir is being removed under it, and until the locked file is the one at
     /// `locks/state.lock`, so a waiter never ends up holding an unlinked inode.

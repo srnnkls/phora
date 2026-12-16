@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -251,7 +253,8 @@ fn public_request_mapping_report_and_workspace_flow_probe() {
     fs::create_dir(temp.path().join("src")).expect("create probe source directory");
     fs::write(temp.path().join("src/main.rs"), PROBE_SOURCE).expect("write probe source");
 
-    let output = Command::new(env!("CARGO"))
+    let mut cargo = Command::new(env!("CARGO"));
+    let output = common::clear_git_repository(&mut cargo)
         .args(["run", "--quiet", "--offline"])
         .current_dir(temp.path())
         .env(

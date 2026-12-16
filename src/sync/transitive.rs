@@ -1539,11 +1539,9 @@ mod tests {
     )]
     fn git(cwd: &Path, args: &[&str]) {
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let out = std::process::Command::new("git")
+        let out = crate::sync::state::locking::fixture_git()
             .args(args)
             .current_dir(cwd)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
             .env("GIT_COMMITTER_DATE", "@1700000000 +0000")
             .output()
@@ -2300,7 +2298,7 @@ mod tests {
         }
         let commit = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            let out = std::process::Command::new("git")
+            let out = crate::sync::state::locking::fixture_git()
                 .args(["-C", mirror.to_str().unwrap(), "rev-parse", "HEAD"])
                 .output()
                 .unwrap();

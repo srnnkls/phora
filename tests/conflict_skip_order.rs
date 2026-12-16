@@ -5,12 +5,12 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
+mod common;
+
 fn git(root: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .args(args)
         .current_dir(root)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .output()
         .expect("git runs");
     assert!(

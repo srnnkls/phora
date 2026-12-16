@@ -15,14 +15,41 @@ pub fn assert_sandboxed(cwd: &Path) {
     );
 }
 
+/// Removes the repository variables a git hook exports, such as `GIT_DIR`, from `command`.
+pub fn clear_git_repository(command: &mut std::process::Command) -> &mut std::process::Command {
+    static LOCAL_ENV_VARS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let local_env_vars = LOCAL_ENV_VARS.get_or_init(|| {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+            .expect("git lists its repository variables");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    });
+    for variable in local_env_vars {
+        command.env_remove(variable);
+    }
+    command
+}
+
+/// Fixture `git` without git hook repository variables or user and system git config.
+pub fn fixture_git() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    clear_git_repository(&mut command)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
 /// Runs fixture git in `directory` with an isolated config and a fixed identity.
 pub fn run_git(directory: &Path, args: &[&str]) {
     assert_sandboxed(directory);
-    let output = std::process::Command::new("git")
+    let output = fixture_git()
         .current_dir(directory)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")

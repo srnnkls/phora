@@ -17,7 +17,7 @@ fn write(path: &Path, body: &str) {
 
 fn git(repository: &Path, args: &[&str]) {
     common::assert_sandboxed(repository);
-    let result = Command::new("git")
+    let result = common::fixture_git()
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -32,8 +32,6 @@ fn git(repository: &Path, args: &[&str]) {
         ])
         .args(args)
         .current_dir(repository)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .output()
         .expect("git runs");
     assert!(
@@ -44,7 +42,7 @@ fn git(repository: &Path, args: &[&str]) {
 }
 
 fn revision(repository: &Path) -> String {
-    let result = Command::new("git")
+    let result = common::fixture_git()
         .args(["rev-parse", "HEAD"])
         .current_dir(repository)
         .output()

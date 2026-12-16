@@ -8,11 +8,9 @@ mod common;
 
 fn git(directory: &Path, args: &[&str]) {
     common::assert_sandboxed(directory);
-    let output = Command::new("git")
+    let output = common::fixture_git()
         .current_dir(directory)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")

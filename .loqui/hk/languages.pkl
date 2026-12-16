@@ -1,5 +1,0 @@
-import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
-
-fast: Mapping<String, Config.Step> = new {  }
-heavy: Mapping<String, Config.Step> = new {  }
-fixers: Mapping<String, Config.Step> = new {  }
