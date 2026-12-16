@@ -12,11 +12,9 @@ mod common;
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .current_dir(cwd)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("git runs");
     assert!(out.status.success(), "git {args:?} failed");

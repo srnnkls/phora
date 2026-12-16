@@ -145,7 +145,6 @@ fn is_relative_fs_remote(remote: &str) -> bool {
 mod tests {
     use std::error::Error as StdError;
     use std::path::Path;
-    use std::process::Command;
 
     use super::*;
     use crate::config::Source;
@@ -469,12 +468,9 @@ mod tests {
     fn git(cwd: &Path, args: &[&str]) {
         crate::sync::state::locking::assert_git_sandboxed(cwd);
         let _serial = crate::sync::state::locking::guard_git_fork();
-        let output = Command::new("git")
+        let output = crate::sync::state::locking::fixture_git()
             .current_dir(cwd)
             .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
             .env("GIT_COMMITTER_DATE", "@1800000000 +0000")
             .output()
@@ -521,16 +517,13 @@ mod tests {
         );
         let commit_output = {
             let _serial = crate::sync::state::locking::guard_git_fork();
-            Command::new("git")
+            crate::sync::state::locking::fixture_git()
                 .args([
                     "-C",
                     mirror.to_str().expect("mirror path"),
                     "rev-parse",
                     "HEAD",
                 ])
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .output()
                 .expect("resolve mirror head")
         };

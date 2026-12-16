@@ -1,10 +1,16 @@
+---
+shell: tests/scrut/fixture
+---
+
 # Build a source from pinned inputs
 
 A build source runs its command over materialized inputs and deploys the committed output.
 All destinations live in Scrut's temporary directory.
 
+The input is a git repository holding one editor file; `version` is the build key.
+
 ```scrut
-$ source "$TESTDIR/_setup.sh" && isolate_state && make_git_source input >/dev/null && echo 1 > version
+$ mkdir -p src-input/editor && echo '-- init' > src-input/editor/init.lua && git init -q src-input && git -C src-input add -A && git -C src-input commit -q -m fixture && echo 1 > version
 ```
 
 ```scrut

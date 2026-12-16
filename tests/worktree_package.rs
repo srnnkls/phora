@@ -39,7 +39,7 @@ fn write(path: &Path, text: &str) {
 
 fn git_output(path: &Path, args: &[&str]) -> String {
     common::assert_sandboxed(path);
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -52,8 +52,6 @@ fn git_output(path: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .current_dir(path)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .output()
         .expect("git");
     assert!(

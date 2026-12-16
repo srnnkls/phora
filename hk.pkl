@@ -142,7 +142,7 @@ local data = ###"""
       "glob": [
         "src/**/*.rs",
         "tests/scrut/*.md",
-        "tests/scrut/_setup.sh",
+        "tests/scrut/fixture",
         "Cargo.toml",
         "Cargo.lock"
       ]

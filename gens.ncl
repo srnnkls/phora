@@ -7,8 +7,10 @@ let loqui = import loqui in
   },
 }
 & loqui.common
+& loqui.cli
 & {
   license.terms = 'Mit { holder = "Sören Nikolaus", year = "2026" },
+  scrut.environment = { GIT_AUTHOR_DATE = "@1700000000 +0000", GIT_COMMITTER_DATE = "@1800000000 +0000" },
   hk.layers.phora =
     let rust_glob = ["src/**/*.rs", "tests/**/*.rs", "build.rs", "Cargo.toml", "Cargo.lock"] in
     {
@@ -20,7 +22,7 @@ let loqui = import loqui in
       heavy = {
         test = { glob = rust_glob, check = "cargo test" },
         integration = {
-          glob = ["src/**/*.rs", "tests/scrut/*.md", "tests/scrut/_setup.sh", "Cargo.toml", "Cargo.lock"],
+          glob = ["src/**/*.rs", "tests/scrut/*.md", "tests/scrut/fixture", "Cargo.toml", "Cargo.lock"],
           check = "mise run test-integration",
         },
       },

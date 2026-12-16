@@ -1,3 +1,7 @@
+---
+shell: tests/scrut/fixture
+---
+
 # Phora Templates
 
 End-to-end behaviour of per-machine minijinja templating: a `*.tmpl` source file
@@ -8,59 +12,78 @@ byte-identical lock files (INV-6), editing a var re-renders on the next sync wit
 no new commit (INV-7), and `rebuild-registry` reconciles against the merged
 base+local vars so a templated artifact stays clean.
 
-The suite is hermetic: `isolate_state` redirects `HOME` and the XDG cache/state
-roots into scrut's per-document tempdir. Each scenario `cd`s into its own
-subdirectory and re-isolates, giving it a private `HOME`/state. No commit SHAs or
-digests are pinned — assertions are on deployed file contents, `verify`/`list`
-labels, and a self-comparison of two lock files; path-bearing output is piped
-through `normalize`.
+Each scenario runs in its own project directory, so each has its own registry.
+No commit SHAs or digests are pinned: assertions are on deployed file contents,
+`verify`/`list` labels, and a self-comparison of two lock files.
 
 ## Setup
 
-Source the helpers.
+The source repository holds a template, `editor/motd.tmpl`, and a plain sibling,
+`editor/static.txt`. Every scenario deploys it.
 
 ```scrut
-$ source "$TESTDIR"/_setup.sh && ROOT="$PWD" && echo ready
-ready
+$ mkdir -p src/editor && echo 'hello {{ greeting }}!' > src/editor/motd.tmpl && echo 'plain content' > src/editor/static.txt && git init -q src && git -C src add -A && git -C src commit -q -m fixture && ROOT="$PWD"
 ```
 
 ## Render and strip the .tmpl suffix
+
+The project's `phora.toml` sets the base `greeting` and deploys the source's
+`editor` subtree into `target-home`; the later scenarios copy it.
+
+```scrut
+$ mkdir s1 && cat > s1/phora.toml <<'TOML'
+> version = 1
+> 
+> [vars]
+> greeting = "base"
+> 
+> [sources.dotfiles]
+> path = "../src"
+> branch = "main"
+> include = ["editor"]
+> 
+> [targets.home]
+> path = "target-home"
+> sources = ["dotfiles"]
+> layout = "flat"
+> TOML
+```
 
 The first sync renders `editor/motd.tmpl` with the base `greeting` and deploys it
 as `editor/motd` — suffix stripped.
 
 ```scrut
-$ mkdir -p s1 && cd s1 && isolate_state && seed_config_with_vars "$(make_templated_source proj)" && phora sync 2>&1 | normalize
-phora sync  ~
+$ cd s1 && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 The deployed file holds the rendered text.
 
 ```scrut
-$ cat "$PWD/target-home/editor/motd"
+$ cat target-home/editor/motd
 hello base!
 ```
 
 The `.tmpl` source name is gone from the target tree.
 
 ```scrut
-$ test -e "$PWD/target-home/editor/motd.tmpl" && echo present || echo stripped
+$ test -e target-home/editor/motd.tmpl && echo present || echo stripped
 stripped
 ```
 
 The plain sibling deployed verbatim.
 
 ```scrut
-$ cat "$PWD/target-home/editor/static.txt"
+$ cat target-home/editor/static.txt
 plain content
 ```
 
@@ -70,54 +93,53 @@ The manifest hashes the rendered bytes, so `verify` is clean against the rendere
 tree — it does not flag the rendered `motd` as a mismatch against the source.
 
 ```scrut
-$ phora verify 2>&1 | normalize
+$ phora verify 2>&1
 all verified
 ```
 
 `phora list` shows the templated artifact clean.
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   dotfiles/editor  ✓ clean
 ```
 
 ## Two machines render differently, locks identical (INV-6)
 
-One shared source repo; two machines each seed against it with a different
-`phora.local.toml` `greeting` overlay.
+Two machines share the project's `phora.toml`; each has its own
+`phora.local.toml` overlaying `greeting`.
 
 ```scrut
-$ cd "$ROOT" && SHARED="$(make_templated_source shared)" && echo seeded
-seeded
+$ cd "$ROOT" && mkdir m1 m2 && cp s1/phora.toml m1/ && cp s1/phora.toml m2/ && printf 'version = 1\n\n[vars]\ngreeting = "alice"\n' > m1/phora.local.toml && printf 'version = 1\n\n[vars]\ngreeting = "bob"\n' > m2/phora.local.toml
 ```
 
 ```scrut
-$ mkdir -p m1 && cd m1 && isolate_state && seed_config_with_vars "$SHARED" && seed_local_vars alice && phora sync 2>&1 | normalize | sed -e "s%/private$ROOT%<DOC>%g" -e "s%$ROOT%<DOC>%g"
-phora sync  ~
+$ cd "$ROOT/m1" && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <DOC>/src-shared @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 ```scrut
-$ cd "$ROOT" && mkdir -p m2 && cd m2 && isolate_state && seed_config_with_vars "$SHARED" && seed_local_vars bob && phora sync 2>&1 | normalize | sed -e "s%/private$ROOT%<DOC>%g" -e "s%$ROOT%<DOC>%g"
-phora sync  ~
+$ cd "$ROOT/m2" && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <DOC>/src-shared @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 Each machine rendered its own greeting.
@@ -144,12 +166,12 @@ Each machine's manifest hashes its OWN rendered bytes, so `verify` is clean on
 both — not only on the first (INV-5 holds per machine).
 
 ```scrut
-$ cd "$ROOT/m1" && phora verify 2>&1 | normalize
+$ cd "$ROOT/m1" && phora verify 2>&1
 all verified
 ```
 
 ```scrut
-$ cd "$ROOT/m2" && phora verify 2>&1 | normalize
+$ cd "$ROOT/m2" && phora verify 2>&1
 all verified
 ```
 
@@ -159,21 +181,25 @@ Changing the local `greeting` overlay — with no source commit advance — re-r
 the artifact on the next sync.
 
 ```scrut
-$ cd "$ROOT" && mkdir -p s7 && cd s7 && isolate_state && seed_config_with_vars "$(make_templated_source proj)" && seed_local_vars first && phora sync 2>&1 | normalize
-phora sync  ~
+$ cd "$ROOT" && mkdir s7 && cp s1/phora.toml s7/ && printf 'version = 1\n\n[vars]\ngreeting = "first"\n' > s7/phora.local.toml
+```
+
+```scrut
+$ cd "$ROOT/s7" && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 ```scrut
-$ cat "$PWD/target-home/editor/motd"
+$ cat target-home/editor/motd
 hello first!
 ```
 
@@ -186,21 +212,25 @@ captured
 ```
 
 ```scrut
-$ seed_local_vars second && phora sync 2>&1 | normalize
-phora sync  ~
+$ printf 'version = 1\n\n[vars]\ngreeting = "second"\n' > phora.local.toml
+```
+
+```scrut
+$ phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  cached <T>
+  ✓ dotfiles  local */src @ main  cached * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 updated
     ~ editor
 
-✓ Synced 1 target · 1 updated · <T>
+✓ Synced 1 target · 1 updated · * (glob)
 ```
 
 ```scrut
-$ cat "$PWD/target-home/editor/motd"
+$ cat target-home/editor/motd
 hello second!
 ```
 
@@ -213,7 +243,7 @@ same-commit
 ```
 
 ```scrut
-$ phora verify 2>&1 | normalize
+$ phora verify 2>&1
 all verified
 ```
 
@@ -224,31 +254,35 @@ against the merged base+local vars — the same vars sync rendered with — so t
 templated artifact is reconstructed clean, not `modified`.
 
 ```scrut
-$ cd "$ROOT" && mkdir -p s5 && cd s5 && isolate_state && seed_config_with_vars "$(make_templated_source proj)" && seed_local_vars overlaid && phora sync 2>&1 | normalize
-phora sync  ~
+$ cd "$ROOT" && mkdir s5 && cp s1/phora.toml s5/ && printf 'version = 1\n\n[vars]\ngreeting = "overlaid"\n' > s5/phora.local.toml
+```
+
+```scrut
+$ cd "$ROOT/s5" && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 ```scrut
-$ cat "$PWD/target-home/editor/motd"
+$ cat target-home/editor/motd
 hello overlaid!
 ```
 
 ```scrut
-$ phora rebuild-registry 2>&1 | normalize
+$ phora rebuild-registry 2>&1
 reconstructed 1
 ```
 
 ```scrut
-$ phora list 2>&1 | normalize
+$ phora list 2>&1
 home:
   dotfiles/editor  ✓ clean
 ```
@@ -260,21 +294,25 @@ home:
 name with no annotation. The source name `motd.tmpl` never appears.
 
 ```scrut
-$ cd "$ROOT" && mkdir -p s6 && cd s6 && isolate_state && seed_config_with_vars "$(make_templated_source proj)" && phora sync 2>&1 | normalize
-phora sync  ~
+$ cd "$ROOT" && mkdir s6 && cp s1/phora.toml s6/
+```
+
+```scrut
+$ cd "$ROOT/s6" && phora sync 2>&1
+phora sync  * (glob)
 
 Sources
-  ✓ dotfiles  local <ROOT>/src-proj @ main  fetched <T>
+  ✓ dotfiles  local */src @ main  fetched * (glob)
 
 Targets
   ✓ dotfiles → home  target-home  1 added
     + editor
 
-✓ Synced 1 target · 1 added · <T>
+✓ Synced 1 target · 1 added · * (glob)
 ```
 
 ```scrut
-$ phora preview --files 2>&1 | normalize | grep -E 'motd|static'
+$ phora preview --files 2>&1 | grep -E 'motd|static'
     motd (templated)
     static.txt
 ```

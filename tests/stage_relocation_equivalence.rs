@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::str::FromStr as _;
 
 use phora::config::TemplateOptIn;
@@ -30,12 +29,9 @@ fn sn(name: &str) -> SourceName {
 
 fn git(cwd: &Path, args: &[&str]) {
     common::assert_sandboxed(cwd);
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .current_dir(cwd)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
         .env("GIT_COMMITTER_DATE", "@1800000000 +0000")
         .output()
@@ -88,7 +84,7 @@ fn build_fixture() -> Fixture {
     let src = TempDir::new().expect("src tempdir");
     build_rooted_source_repo(src.path());
 
-    let out = Command::new("git")
+    let out = common::fixture_git()
         .current_dir(src.path())
         .args(["rev-parse", "HEAD"])
         .output()
