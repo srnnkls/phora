@@ -653,6 +653,57 @@ $ test -e target-home/editor/init.lua && echo deployed
 deployed
 ```
 
+## Hooks of a relative target see its absolute deploy directory
+
+A target at the relative path `target-home` carries a `pre_deploy` hook that
+records `PHORA_TARGET_PATH` and an `on_change` hook that records `PHORA_CHANGED`.
+The sync runs from the parent directory through `-C`, so the hooks run in the
+project and the relative path resolves against it.
+
+```scrut
+$ mkdir -p ../d4/src-proj/editor && cd ../d4 && echo '-- init' > src-proj/editor/init.lua && git init -q src-proj && git -C src-proj add -A && git -C src-proj commit -q -m fixture
+```
+
+```scrut
+$ cat > phora.toml <<'TOML'
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "src-proj"
+> branch = "main"
+> include = ["editor"]
+> 
+> [targets.home]
+> path = "target-home"
+> sources = ["dotfiles"]
+> layout = "flat"
+> 
+> [targets.home.hooks]
+> pre_deploy = "echo \"$PHORA_TARGET_PATH\" > predeploy.log"
+> on_change = "echo \"$PHORA_CHANGED\" > changed.log"
+> TOML
+```
+
+```scrut
+$ (cd .. && phora -C d4 sync >/dev/null 2>&1) && test -e target-home/editor/init.lua && echo deployed
+deployed
+```
+
+`PHORA_TARGET_PATH` named the project's `target-home`, absolute.
+
+```scrut
+$ [ "$(cat predeploy.log)" = "$PWD/target-home" ] && echo path-absolute
+path-absolute
+```
+
+`PHORA_CHANGED` listed the deployed `editor` artifact under that same absolute
+directory.
+
+```scrut
+$ [ "$(cat changed.log)" = "$PWD/target-home/editor" ] && echo changed-absolute
+changed-absolute
+```
+
 ## A failing pre_deploy with default on-fail aborts the whole sync
 
 Two targets share one source, named so `aaa` deploys first and `zzz` second.

@@ -59,7 +59,7 @@ pub(super) fn dispatch_hooks(
         let records = registry.target_artifacts(target_name)?;
         let current: BTreeSet<String> = records.iter().map(|r| r.digest.clone()).collect();
         let layout = target.layout();
-        let target_path = target.expanded_path();
+        let target_path = super::observe::normalize_history_deploy_root(&target.expanded_path())?;
 
         for hook in dedupe(on_change) {
             let (body, suffix) = hook_key(hook);
@@ -166,6 +166,7 @@ pub(super) fn dispatch_pre_deploy(
     let Some(pre_deploy) = hooks.pre_deploy.as_ref() else {
         return Ok(Vec::new());
     };
+    let target_path = super::observe::normalize_history_deploy_root(target_path)?;
     let path = target_path.to_string_lossy();
     let mut outcomes = Vec::new();
     for hook in dedupe(pre_deploy) {
@@ -249,11 +250,12 @@ pub(super) fn dispatch_transitive_hooks(
                 commit: candidate.commit.to_owned(),
             });
         }
+        let target_path = super::observe::normalize_history_deploy_root(candidate.target_path)?;
         let status = run_hook(
             sink,
             HookScope::OnChange,
             candidate.command,
-            &[("PHORA_TARGET", &candidate.target_path.to_string_lossy())],
+            &[("PHORA_TARGET", &target_path.to_string_lossy())],
         )?;
         outcomes.push(HookOutcome {
             hook_id: candidate.hook_id.to_owned(),

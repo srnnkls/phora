@@ -509,7 +509,7 @@ phora's full environment plus, for `on_change`:
 | Variable              | Value                                             |
 | --------------------- | ------------------------------------------------- |
 | `PHORA_TARGET`        | the target name                                   |
-| `PHORA_CHANGED`       | newline-separated deployed paths of changed artifacts |
+| `PHORA_CHANGED`       | newline-separated absolute deployed paths of changed artifacts |
 | `PHORA_CHANGED_NAMES` | newline-separated artifact names                  |
 
 Artifacts land on disk before `on_change` and `post_sync` run. Hook success is
