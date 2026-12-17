@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0](https://github.com/srnnkls/phora/compare/v0.6.1...v0.7.0) - 2026-12-17
+
+### Bug Fixes
+
+- *(hooks)* Pass absolute target paths to hooks ([#174](https://github.com/srnnkls/phora/pull/174))
+- *(sync)* Removal through a linked target root, eject names, orphans by binding ([#167](https://github.com/srnnkls/phora/pull/167))
+- *(release)* Move release-plz to a version that pushes without git credentials ([#164](https://github.com/srnnkls/phora/pull/164))
+- *(sync)* Delete only what a record lists, and read it first ([#162](https://github.com/srnnkls/phora/pull/162))
+
+### Performance
+
+- *(sync)* Parse each record once and resolve each directory once ([#163](https://github.com/srnnkls/phora/pull/163))
+
+### Documentation
+
+- *(changelog)* Drop the trailing Unreleased heading release-plz inserts after ([#175](https://github.com/srnnkls/phora/pull/175))
+- Add the registry study ([#165](https://github.com/srnnkls/phora/pull/165))
+
+### Miscellaneous Tasks
+
+- Take loqui 4b1c720 and gens 0.2.2, keep tests out of the caller's git ([#173](https://github.com/srnnkls/phora/pull/173))
+- *(release)* Open release PRs with the release App's token ([#172](https://github.com/srnnkls/phora/pull/172))
+- Drop loqui's forge package and its loqui-gate check ([#169](https://github.com/srnnkls/phora/pull/169))
+- Take the CI workflow and gate from loqui's common and forge packages ([#161](https://github.com/srnnkls/phora/pull/161))
+- Gate the default branch on one loqui-gate job ([#159](https://github.com/srnnkls/phora/pull/159))
+
+[0.7.0]: https://github.com/srnnkls/phora/compare/0.6.1..0.7.0
+
+
 ## [0.6.1](https://github.com/srnnkls/phora/compare/v0.6.0...v0.6.1) - 2026-12-05
 
 ### Features
