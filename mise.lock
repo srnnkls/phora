@@ -71,20 +71,20 @@ url = "https://github.com/facebookincubator/scrut/releases/download/v0.4.3/scrut
 url_api = "https://api.github.com/repos/facebookincubator/scrut/releases/assets/347120286"
 
 [[tools."github:srnnkls/gens"]]
-version = "0.2.2"
+version = "0.3.1"
 backend = "github:srnnkls/gens"
-specifiers = ["0.2.2"]
+specifiers = ["0.3.1"]
 
 [tools."github:srnnkls/gens"."platforms.linux-x64"]
-checksum = "sha256:5f684097d1f645ec5e6412047c46c705be9048bb41c90ea73126a6b01ae55fec"
-url = "https://github.com/srnnkls/gens/releases/download/v0.2.2/gens-x86_64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/887416590"
+checksum = "sha256:1be3767fecb14a10308ce04f84440d725394eba8a1395f21baa66c32962a738c"
+url = "https://github.com/srnnkls/gens/releases/download/v0.3.1/gens-x86_64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/901744618"
 provenance = "github-attestations"
 
 [tools."github:srnnkls/gens"."platforms.macos-arm64"]
-checksum = "sha256:464be75bed4dd9fc8440098e52bb41afcf80449719892496f6ae9cb4a176b09d"
-url = "https://github.com/srnnkls/gens/releases/download/v0.2.2/gens-aarch64-apple-darwin.tar.xz"
-url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/887416506"
+checksum = "sha256:c4f6f170757761813ed705a08557ab2b2cad291e55496c2407a4398e78ac1e80"
+url = "https://github.com/srnnkls/gens/releases/download/v0.3.1/gens-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/901744495"
 provenance = "github-attestations"
 
 [[tools.hk]]
