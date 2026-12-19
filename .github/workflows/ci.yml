@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-      - run: "mise run loqui:gens"
+      - run: "MISE_LOCKED=0 mise use -g github:srnnkls/gens@0.3.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: "mise exec -- rustup component add clippy rustfmt"
       - run: "hk check --all"
