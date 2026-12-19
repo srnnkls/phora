@@ -735,6 +735,7 @@ fn link_source_resolves_without_mirror_into_audit_lock_entry() {
         &BTreeMap::new(),
         &[],
         None,
+        crate::sync::resolve::LockHomes::default(),
         &counting,
         SourcePolicy::Reuse,
         None,
@@ -784,6 +785,7 @@ fn link_source_skips_fetch_and_mirror_digest() {
         &BTreeMap::new(),
         &[],
         None,
+        crate::sync::resolve::LockHomes::default(),
         &counting,
         SourcePolicy::Reuse,
         None,
@@ -1037,6 +1039,7 @@ fn frozen_errors_naming_source_when_no_lock_entry() {
         &BTreeMap::new(),
         &[],
         None,
+        crate::sync::resolve::LockHomes::default(),
         &backend,
         SourcePolicy::Frozen,
         None,
@@ -1085,6 +1088,7 @@ fn frozen_reuses_matching_lock_without_touching_network() {
         &BTreeMap::new(),
         &[],
         Some(&prior),
+        crate::sync::resolve::LockHomes::default(),
         &backend,
         SourcePolicy::Frozen,
         None,
@@ -1135,6 +1139,7 @@ fn frozen_errors_on_drifted_lock_entry() {
         &BTreeMap::new(),
         &[],
         Some(&drifted),
+        crate::sync::resolve::LockHomes::default(),
         &backend,
         SourcePolicy::Frozen,
         None,
@@ -1181,6 +1186,7 @@ fn non_frozen_reresolves_drifted_lock_entry() {
         &BTreeMap::new(),
         &[],
         Some(&drifted),
+        crate::sync::resolve::LockHomes::default(),
         &counting,
         SourcePolicy::Reuse,
         None,
@@ -13920,6 +13926,7 @@ fn url_sources_sharing_one_url_each_fetch_so_per_source_digest_is_validated() {
         &BTreeMap::new(),
         &[],
         None,
+        crate::sync::resolve::LockHomes::default(),
         &recording,
         SourcePolicy::Reuse,
         Some(4),
@@ -14137,29 +14144,6 @@ fn sealed_offer_ejecting_a_source_dropped_artifact_unblocks_sync() {
          guard must skip it and let sync proceed — otherwise the prescribed remedy is inert",
     );
     drop(src);
-}
-
-fn assert_sealed_offer_diagnostic(rendered: &str, target: &str, source: &str, artifact: &str) {
-    use crate::diagnostic::{MATCHED_AGAINST, REMEDY, SELECTION, TO_DEBUG};
-    for phrase in [SELECTION, MATCHED_AGAINST, REMEDY, TO_DEBUG] {
-        assert!(
-            rendered.contains(phrase),
-            "the sealed-offer rejection must render `{phrase}`; got:\n{rendered}"
-        );
-    }
-    for named in [target, source, artifact] {
-        assert!(
-            rendered.contains(named),
-            "the sealed-offer rejection must name `{named}` (target/binding/artifact); got:\n{rendered}"
-        );
-    }
-    assert!(
-        rendered.contains(&format!(
-            "to debug: phora explain {target} {source} {artifact}"
-        )),
-        "the sealed-offer rejection must point at the attribution command for the dropped \
-         artifact; got:\n{rendered}"
-    );
 }
 
 #[test]
@@ -15785,15 +15769,6 @@ mod leaf_granular_deploy_tests {
     }
 
     #[cfg(unix)]
-    fn assert_link_d9_diagnostic(rendered: &str) {
-        assert_sealed_offer_diagnostic(rendered, "dest", "ed", "editor");
-        assert!(
-            rendered.contains("restore") && rendered.contains("eject"),
-            "a mutable-link D9 must retain restore/eject escape guidance; got:\n{rendered}"
-        );
-    }
-
-    #[cfg(unix)]
     fn expect_leaf_offer_link_drop_mirrored() {
         let fixture = RealGitLinkDropFixture::new(RealGitLinkSelection::LeafSpecificSourceOffer);
         fixture.delete_leaf_without_moving_head();
@@ -15863,13 +15838,9 @@ mod leaf_granular_deploy_tests {
         fixture.delete_leaf_without_moving_head();
         fixture.replace_link_with_real_dir();
 
-        let Err(error) = sync(&fixture.request(), &fixture.backend, &fixture.registry) else {
-            panic!(
-                "B21-R3-H1: persisted `link` != current HEAD SHA must never authorize deletion \
-                 of a directory that replaced the link under prune"
-            );
-        };
-        assert_link_d9_diagnostic(&error.to_string());
+        sync(&fixture.request(), &fixture.backend, &fixture.registry).expect(
+            "a directory that replaced a dropped link is a conflict of that artifact, not of the run",
+        );
         fixture.assert_replacement_preserved();
     }
 

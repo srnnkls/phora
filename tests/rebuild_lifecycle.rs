@@ -92,6 +92,27 @@ fn rebuild_registry_keeps_a_link_deployment_linked() {
 }
 
 #[test]
+fn rebuild_registry_writes_no_link_record_over_a_copy() {
+    let project = Project::added("copy");
+    run_phora_ok(&project.root, &["sync"]);
+    let config = fs::read_to_string(project.root.join("phora.toml")).expect("config");
+    fs::write(
+        project.root.join("phora.toml"),
+        config.replace("deploy = \"copy\"", "deploy = \"link\""),
+    )
+    .expect("config");
+    run_phora_ok(&project.root, &["rebuild-registry"]);
+
+    let stderr = run_phora_ok(&project.root, &["update"]);
+
+    assert!(!stderr.contains("modified locally"), "{stderr}");
+    assert_eq!(
+        fs::read_link(project.root.join("dest/a1")).expect("a1 becomes a link"),
+        project.source.join("a1")
+    );
+}
+
+#[test]
 fn rebuild_registry_keeps_a_local_edit_visible_to_removal() {
     let project = Project::added("copy");
     run_phora_ok(&project.root, &["sync"]);
