@@ -11,6 +11,7 @@ release-plz = "0.3.159"
 jactionlint = "2.7.1"
 shellcheck = "0.11.0"
 uv = "0.13.9"
+"github:noirbizarre/gh-settings" = "0.3.0"
 
 [tasks.build]
 run = "cargo build"

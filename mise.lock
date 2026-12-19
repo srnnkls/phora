@@ -70,6 +70,23 @@ checksum_source = "mise-versions"
 url = "https://github.com/facebookincubator/scrut/releases/download/v0.4.3/scrut-v0.4.3-macos-aarch64.tar.gz"
 url_api = "https://api.github.com/repos/facebookincubator/scrut/releases/assets/347120286"
 
+[[tools."github:noirbizarre/gh-settings"]]
+version = "0.3.0"
+backend = "github:noirbizarre/gh-settings"
+specifiers = ["0.3.0"]
+
+[tools."github:noirbizarre/gh-settings"."platforms.linux-x64"]
+checksum = "sha256:03a32c03ef231e516ebc21611c6d2af13bb93e49a0256768e62deb3bb0804bf1"
+checksum_source = "mise-versions"
+url = "https://github.com/noirbizarre/gh-settings/releases/download/0.3.0/gh-settings_0.3.0_linux-amd64"
+url_api = "https://api.github.com/repos/noirbizarre/gh-settings/releases/assets/515218281"
+
+[tools."github:noirbizarre/gh-settings"."platforms.macos-arm64"]
+checksum = "sha256:d03a62b5c88d32ef9a011bab3296f579cb49ef23fa16a282cba15433f189a411"
+checksum_source = "mise-versions"
+url = "https://github.com/noirbizarre/gh-settings/releases/download/0.3.0/gh-settings_0.3.0_darwin-arm64"
+url_api = "https://api.github.com/repos/noirbizarre/gh-settings/releases/assets/515218279"
+
 [[tools."github:srnnkls/gens"]]
 version = "0.3.1"
 backend = "github:srnnkls/gens"
