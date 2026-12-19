@@ -1,5 +1,35 @@
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {
+  ".github/settings.yml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
+        rulesets = { owned = "a63e0b610d2abd3dc31407ac5ea8060981db7d10238b9e550bbe32a5fb27568c" },
+        version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
+      },
+      containers = [
+        "actions",
+      ],
+    },
+    origins = {
+      "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.can_approve_pull_request_reviews",
+      "actions.default_workflow_permissions" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.default_workflow_permissions",
+      rulesets = "gh-settings/gh-settings.outputs.\".github/settings.yml\".rulesets",
+      version = "gh-settings/gh-settings.outputs.\".github/settings.yml\".version",
+    },
+    registries = {
+      gh-settings = {
+        registry = "loqui",
+        commit = "d4b36a69a798ee999217feabe8b68540776e3717",
+      },
+    },
+    containers = {
+      actions = 'Members,
+    },
+    created = true,
+  },
   ".github/workflows/ci.yml" = {
     record = {
       scheme = 'meros-1,
@@ -96,6 +126,7 @@
         "settings.lockfile_platforms[=\"macos-arm64\"]" = { owned = "b995fbcf0f43e0f868d64448ce086ce9b2be4840e5444a415c01ab493302c60f" },
         "tasks.test.depends[=\"test:*\"]" = { owned = "7f99be9a0fcfe66dd13d5880341407a252bb8192c9b33ffc1434cec9839843c6" },
         "tasks.test.description" = { owned = "b92e650084b966e3007af37522cd4e76db61b293264ce28ddf0feeaf2911f89f" },
+        "tools.\"github:noirbizarre/gh-settings\"" = { owned = "a09e2d94133d00d7d72ce4dcb988afb0adf5e34fc0dd8068f9fd582899d63034" },
         "tools.hk" = { owned = "3b269e1ece970ba24802d56fa572af6ef4cd3bc14851156a20bd38ac16b527a0" },
         "tools.jactionlint" = { owned = "4da3a32e407f0547e5f68742271d356c7f9e8fd6a02e1dff1f1c58a6310690e7" },
         "tools.shellcheck" = { owned = "3b86e7201bc6023aba138a7b502b5a3d16d3bcc87fb95b1654b716a8a3ea2f6b" },
@@ -116,6 +147,7 @@
       "settings.lockfile_platforms[=\"macos-arm64\"]" = "mise/mise.settings.lockfile_platforms",
       "tasks.test.depends[=\"test:*\"]" = "mise/mise.tasks.test.depends",
       "tasks.test.description" = "mise/mise.tasks.test.description",
+      "tools.\"github:noirbizarre/gh-settings\"" = "mise/mise.tools.\"github:noirbizarre/gh-settings\"",
       "tools.hk" = "mise/mise.tools.hk",
       "tools.jactionlint" = "mise/mise.tools.jactionlint",
       "tools.shellcheck" = "mise/mise.tools.shellcheck",

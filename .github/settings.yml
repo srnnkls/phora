@@ -1,0 +1,24 @@
+rulesets:
+  - bypass_actors: []
+    conditions:
+      ref_name:
+        exclude: []
+        include:
+          - "~DEFAULT_BRANCH"
+    enforcement: active
+    name: ci
+    rules:
+      - parameters:
+          do_not_enforce_on_create: false
+          required_status_checks:
+            - context: "gate (ubuntu-latest)"
+              integration_id: 15368
+            - context: "gate (macos-latest)"
+              integration_id: 15368
+          strict_required_status_checks_policy: false
+        type: required_status_checks
+    target: branch
+version: 1
+actions:
+  can_approve_pull_request_reviews: true
+  default_workflow_permissions: read
