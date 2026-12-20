@@ -4,10 +4,15 @@ shell: tests/scrut/fixture
 
 # Phora Hooks
 
-End-to-end behaviour of sync hooks: a target `on_change` hook fires once after a
-sync that adds or changes deployed content, files land before the hook runs, a
-failed hook fails the sync but leaves files in place and re-fires next sync,
-`--no-hooks` suppresses execution, a global `post_sync` hook runs every sync, and
+Deploying files is rarely the last step — a cache wants rebuilding, a daemon
+wants reloading, an index wants refreshing. Hooks are where that work goes. A
+target's `on_change` hook runs after a sync that changed that target, its
+`pre_deploy` hook gates the target before anything is written to it, and the
+global `pre_sync` and `post_sync` hooks bracket the run as a whole.
+
+This suite walks that surface end to end: when each scope fires and in what
+order against the deploy, the change set a hook is handed, what a failure does to
+the run under each on-fail policy, how `--no-hooks` suppresses execution, and why
 hook-shaped config inside a *synced source tree* is inert (INV-1).
 
 Each scenario works in its own project directory beside the others, with a source
@@ -105,6 +110,57 @@ The log is unchanged.
 ```scrut
 $ cat hook.log
 -- init
+```
+
+## A hook is handed the change set
+
+An `on_change` hook rarely wants to redo everything — it wants to know what
+moved. phora hands it `$PHORA_CHANGED_NAMES`, the names of the artifacts this
+sync touched, and `$PHORA_CHANGED`, the absolute paths they landed at, one per
+line in both cases.
+
+```scrut
+$ mkdir -p ../s6/src-proj/editor ../s6/src-proj/lint && cd ../s6 && echo '-- init' > src-proj/editor/init.lua && echo '[rules]' > src-proj/lint/rules.toml && git init -q src-proj && git -C src-proj add -A && git -C src-proj commit -q -m fixture
+```
+
+```scrut
+$ cat > phora.toml <<'TOML'
+> version = 1
+> 
+> [sources.dotfiles]
+> path = "src-proj"
+> branch = "main"
+> include = ["editor", "lint"]
+> 
+> [targets.home]
+> path = "target-home"
+> sources = ["dotfiles"]
+> layout = "flat"
+> 
+> [targets.home.hooks]
+> on_change = "echo \"$PHORA_CHANGED_NAMES\" > names.log; echo \"$PHORA_CHANGED\" > paths.log"
+> TOML
+```
+
+```scrut
+$ phora sync >/dev/null 2>&1 && echo synced
+synced
+```
+
+Both included artifacts changed on this first sync, so both are named.
+
+```scrut
+$ cat names.log
+editor
+lint
+```
+
+The paths are where the artifacts landed in the target, which the hook could
+only be told after the deploy wrote them.
+
+```scrut
+$ [ "$(cat paths.log)" = "$(printf '%s\n%s' "$PWD/target-home/editor" "$PWD/target-home/lint")" ] && echo landed
+landed
 ```
 
 ## A failed hook fails the sync, keeps files, and re-fires
@@ -264,7 +320,10 @@ suppressed
 
 ## INV-1 inertness and global post_sync
 
-The source tree itself carries a hook-shaped `phora.toml` under `payload/`.
+Hooks come only from your own config, never from a synced source tree — a
+downloaded repo that happens to carry its own `phora.toml` is inert content, read
+as files and never executed. Here the source tree carries a hook-shaped
+`phora.toml` under `payload/`.
 
 ```scrut
 $ mkdir -p ../s4/src-evil/payload ../s4/target-home && cd ../s4 && echo hi > src-evil/payload/data.txt && cat > src-evil/payload/phora.toml <<'TOML'

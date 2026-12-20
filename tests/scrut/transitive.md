@@ -2,13 +2,23 @@
 shell: tests/scrut/fixture
 ---
 
-# Phora Transitive-Hook Inspection
+# Phora Transitive Dependencies
 
-`phora trust` lets a consumer inspect a transitive dep's hooks before approving
-them. A candidate with no prior trusted commit lists the dependency-repo-relative
-composed files at the candidate commit, resolved offline from the mirror;
-`phora trust <source> --show <path>` reads one of those files (or lists a
-directory) at the pinned candidate commit, also offline.
+A source can be more than a flat bag of artifacts — it can be a phora project in
+its own right, shipping a `phora.toml` that pulls in further sources and lays
+them out. That is a *transitive dependency*: mark it `transitive = true`, bind
+it from a target, and phora composes what the dependency offers, its own files
+and its targets, under that target. A toolkit repo whose skill expects language
+guidelines vendored underneath it can declare the guidelines repo as one of its
+sources, and a consumer that binds the toolkit gets the guidelines composed into
+place without ever naming them.
+
+A dependency's hooks are a different matter. They are discovered but never run
+until you approve them, and `phora trust` is where you inspect one before
+deciding: `--list` shows the hook's command, the environment it would inherit,
+and the dependency surface around it, while `--show <path>` reads a single file
+or lists a directory at the pinned candidate commit. Both resolve offline from
+the cache mirror.
 
 ## Setup
 
@@ -49,7 +59,8 @@ to the local repositories and fetches stay offline.
 $ git config --global url."$PWD/src-leaf".insteadOf https://github.com/mock/leaf.git && git config --global url."$PWD/src-dep".insteadOf https://github.com/mock/dep.git
 ```
 
-The consumer binds the dep, by its mock URL, from a target.
+The consumer binds the dep, by its mock URL, from a target. The consumer config
+names only the dep — the edge to the leaf lives inside the dep's own manifest.
 
 ```scrut
 $ mkdir target-cfg && cat > phora.toml <<TOML
@@ -65,18 +76,138 @@ $ mkdir target-cfg && cat > phora.toml <<TOML
 > TOML
 ```
 
-The first sync records the candidate hook (and its resolved commit) without
-trusting it; `--no-transitive-hooks` keeps the run green.
+## Composing a dependency strips its untrusted hooks
+
+The first sync composes the dependency and records its hook as a candidate
+without trusting it. The hook is stripped rather than run, and a warning says so —
+the artifacts are deployed, but whatever post-processing the hook would have
+done has not happened. A non-interactive run still completes.
 
 ```scrut
-$ phora sync --no-transitive-hooks >/dev/null 2>&1 && echo synced
+$ phora sync 2>&1
+phora sync  * (glob)
+
+Sources
+  ✓ * fetched * (glob)
+  ✓ * fetched * (glob)
+  ✓ * fetched * (glob)
+
+Targets
+  ✓ editor → *%nvim              2 added (glob)
+    + nvim/init.lua
+    + nvim/lua/opts.lua
+  ✓ xdg-config                      target-cfg  up to date
+
+Warnings
+  ! 1 untrusted transitive hook(s) were stripped and not run — affected artifacts are deployed but NOT post-processed and may be incomplete
+    run `phora trust <name>` to inspect and approve 1 hook(s)
+
+✓ Synced 2 targets · 2 added · * (glob)
+```
+
+The leaf's `nvim` subtree landed under the dep's own target path, itself anchored
+at the consumer's binding target — the consumer never had to know that layout.
+
+```scrut
+$ find target-cfg -type f | sort
+target-cfg/nvim/nvim/init.lua
+target-cfg/nvim/nvim/lua/opts.lua
+```
+
+The dep's hook would have touched a sentinel file. It never ran, so there is
+none.
+
+```scrut
+$ test -e "$HOME/dep-hook.sentinel" && echo ran || echo stripped
+stripped
+```
+
+## Verification reports the stripped hook
+
+`phora verify` re-hashes the composed copy against the registry. The bytes match,
+but a stripped hook means the artifact may be incomplete, so verify reports it
+and exits non-zero until the hook is trusted.
+
+```scrut
+$ phora verify 2>&1
+nvim-kit: untrusted stripped hook `*%nvim#on_change#*` — deployed but not post-processed, artifact may be incomplete; run `phora trust nvim-kit` to approve (glob)
+[1]
+```
+
+## Trust lists the hook without approving it
+
+`phora trust <source> --list` reports each discovered hook: the command it would
+run, and the environment it would inherit. Approval itself is interactive and
+records the hook pinned to its command and commit; off a terminal the command
+only lists.
+
+```scrut
+$ phora trust nvim-kit --list 2>&1 | grep -E 'command:|env:|note:'
+  command: touch "$HOME/dep-hook.sentinel"
+  env: PHORA_TARGET=<composed target path>
+  note: the hook inherits the FULL process environment, not only the PHORA_* variables
+```
+
+## Skipping dependency hooks keeps a run quiet
+
+`--no-transitive-hooks` composes the dependency but suppresses its hooks
+outright — no strip, no notice.
+
+```scrut
+$ phora sync --no-transitive-hooks 2>&1
+phora sync  * (glob)
+
+Sources
+  ✓ * cached * (glob)
+  ✓ * cached * (glob)
+  ✓ * cached * (glob)
+
+Targets
+  ✓ *%nvim              up to date (glob)
+  ✓ xdg-config             target-cfg  up to date
+
+✓ Up to date · 2 targets · 2 unchanged · * (glob)
+```
+
+## Cache and registry can be pinned to the project
+
+A `[paths]` table moves phora's git mirrors and its registry under the project
+instead of the XDG roots, which keeps a checkout self-contained. A second
+consumer declares them and syncs with XDG roots of its own, so it is visible
+that nothing lands there.
+
+```scrut
+$ mkdir pinned && printf 'version = 1\n\n[paths]\ncache = ".phora/cache"\nstate = ".phora/state"\n\n[sources.nvim-kit]\ngit = "https://github.com/mock/dep.git"\ntransitive = true\n\n[targets.xdg-config]\npath = "out"\nsources = ["nvim-kit"]\n' > pinned/phora.toml && echo seeded
+seeded
+```
+
+```scrut
+$ XDG_CACHE_HOME="$PWD/pinned-xdg/cache" XDG_STATE_HOME="$PWD/pinned-xdg/state" phora -C pinned sync --no-transitive-hooks >/dev/null 2>&1 && echo synced
 synced
 ```
 
-## `list` groups composed artifacts under the importing target
+The mirrors and the registry live under the project, and the XDG cache root
+stayed empty.
+
+```scrut
+$ test -d pinned/.phora/cache/git && test -d pinned/.phora/state/projects && test ! -e pinned-xdg/cache/phora && echo pinned
+pinned
+```
+
+The default state root holds one thing: the index that registers the project's
+state root, so `phora gc` and the sweep after every sync can find it.
+
+```scrut
+$ ls pinned-xdg/state/phora
+state-roots.lock
+state-roots.toml
+```
+
+## `list` groups composed artifacts under the binding target
 
 The composed artifacts are recorded under a namespaced composed target; `list`
-shows them under the importing `xdg-config`, labelled by import and dep target.
+shows them under the binding target `xdg-config`, labelled by binding and dep
+target.
 
 ```scrut
 $ phora list 2>&1
@@ -94,6 +225,12 @@ No orphaned records.
 ```
 
 ## First trust lists the composed file surface, offline
+
+The surface a `--list` renders depends on history. With no prior approval — a
+first trust — it lists the dependency-repo-relative files the hook will run
+against at the candidate commit; once the hook has been trusted at an earlier
+commit it renders the file-level diff between that commit and the candidate
+instead.
 
 With the source repos and the deployed surface deleted, the candidate's composed
 files still resolve from the cache mirror.
@@ -134,6 +271,8 @@ lua/
 ```
 
 ## `--show` errors clearly for an absent path
+
+The error names the path and the commit it looked at.
 
 ```scrut
 $ phora trust nvim-kit --show no/such/path 2>&1
