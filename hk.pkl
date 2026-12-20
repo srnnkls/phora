@@ -22,7 +22,6 @@ local pins: Mapping<String, Config.Step> = new {
       ".github/workflows/**",
       ".github/dependabot.yml",
       ".github/dependabot.yaml",
-      ".github/jactionlint.yaml",
       "**/action.yml",
       "**/action.yaml"
     )

@@ -30,6 +30,7 @@ let loqui = import loqui in
     },
 }
 & loqui.ci
+& { github-actions.runners.macos = 'Runner { label = "mini" } }
 & loqui.git
 & {
   github-actions.setup = {
