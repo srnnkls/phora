@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1](https://github.com/srnnkls/phora/compare/v0.7.0...v0.7.1) - 2026-12-20
+
+### Bug Fixes
+
+- *(sync)* Apply selection and history edits, judge dropped links, keep link sources out of the lock ([#168](https://github.com/srnnkls/phora/pull/168))
+
+### Performance
+
+- *(source)* Reuse blob ids of unchanged worktree files on capture ([#135](https://github.com/srnnkls/phora/pull/135))
+
+### Miscellaneous Tasks
+
+- Hold main to CI through a settings.yml ruleset, with loqui.git ([#178](https://github.com/srnnkls/phora/pull/178))
+- Take loqui d4b36a6 and need gens 0.3.1, which pins no core ([#176](https://github.com/srnnkls/phora/pull/176))
+
+[0.7.1]: https://github.com/srnnkls/phora/compare/0.7.0..0.7.1
+
+
 ## [0.7.0](https://github.com/srnnkls/phora/compare/v0.6.1...v0.7.0) - 2026-12-17
 
 ### Bug Fixes
