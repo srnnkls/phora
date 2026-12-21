@@ -30,6 +30,10 @@ let loqui = import loqui in
     },
 }
 & loqui.ci
+& {
+  github-actions.workflow.jobs.gate.strategy.matrix.os = ["ubuntu-latest", "mini"],
+  jactionlint.self-hosted-runner.labels = ["mini"],
+}
 & loqui.git
 & {
   github-actions.setup = {
