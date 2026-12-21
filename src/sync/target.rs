@@ -179,6 +179,11 @@ pub(super) fn change_key(change: &SyncChange) -> (String, String, String) {
             source,
             artifact,
         }
+        | SyncChange::Relocate {
+            target,
+            source,
+            artifact,
+        }
         | SyncChange::Overwrite {
             target,
             source,
@@ -473,6 +478,7 @@ fn applied_replacement(change: Option<&SyncChange>, outcome: Option<&ConflictOut
             Some(
                 SyncChange::Deploy { .. }
                     | SyncChange::Update { .. }
+                    | SyncChange::Relocate { .. }
                     | SyncChange::Overwrite { .. }
             )
         )
@@ -604,6 +610,7 @@ fn apply_reconciled(
         Some(
             SyncChange::Deploy { .. }
                 | SyncChange::Update { .. }
+                | SyncChange::Relocate { .. }
                 | SyncChange::Overwrite { .. }
                 | SyncChange::Conflict { .. }
         )
@@ -650,7 +657,10 @@ fn apply_reconciled(
 
     match change {
         Some(
-            SyncChange::Deploy { .. } | SyncChange::Update { .. } | SyncChange::Overwrite { .. },
+            SyncChange::Deploy { .. }
+            | SyncChange::Update { .. }
+            | SyncChange::Relocate { .. }
+            | SyncChange::Overwrite { .. },
         ) => {
             let applied = match change {
                 Some(SyncChange::Overwrite { .. }) => AppliedChange::Overwritten {

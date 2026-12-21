@@ -91,6 +91,7 @@ pub(super) fn format_sync_warning(warning: &SyncWarning) -> Option<String> {
             change,
             reason,
         } => format_kept_local_change(source, artifact, path, change, *reason),
+        SyncWarning::RelocatedCopyKept { path, .. } => format_relocated_copy_kept(path),
         SyncWarning::ContentStoreRepaired { object } => format!(
             "content store object {} did not match its hash; rewrote it",
             object.display()
@@ -168,6 +169,13 @@ fn format_conflict_modified(
     }
     out.push_str("\n  use --force to overwrite");
     out
+}
+
+fn format_relocated_copy_kept(path: &std::path::Path) -> String {
+    format!(
+        "kept the modified previous copy of a relocated artifact at {}",
+        path.display()
+    )
 }
 
 fn format_path_unknown(source: &str, artifact: &str, layout: &str) -> String {

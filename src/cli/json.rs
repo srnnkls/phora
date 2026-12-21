@@ -117,6 +117,7 @@ fn warning_kind(warning: &SyncWarning) -> &'static str {
         SyncWarning::OrphanRecordPathUnknown { .. } => "orphan_record_path_unknown",
         SyncWarning::ReleasedUnderLive { .. } => "released_under_live",
         SyncWarning::KeptLocalChange { .. } => "kept_local_change",
+        SyncWarning::RelocatedCopyKept { .. } => "relocated_copy_kept",
         SyncWarning::CrossDeviceFallback { .. } => "cross_device_fallback",
         SyncWarning::ConflictModified { .. } => "conflict_modified",
         SyncWarning::ConflictForeign { .. } => "conflict_foreign",

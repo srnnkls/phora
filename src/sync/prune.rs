@@ -6,6 +6,7 @@ use crate::error::{Error, Result};
 use crate::sync::state::{ArtifactKey, ArtifactRecord, StateStore};
 
 use super::confine::ProtectedPathSet;
+use super::observe::Relocation;
 use super::{DeployAll, persisted_manifest_relative_path, remove_orphan_path};
 use crate::projection::build::projected_artifacts;
 use crate::projection::model::Projection;
@@ -417,12 +418,24 @@ pub(super) fn apply_reconciled_removals<R>(
     observed: &ObservedProjectState<ArtifactRecord>,
     projection: &Projection,
     decisions: &ConflictDecisions,
+    relocations: &[Relocation],
     ctx: &DeployAll<'_, R>,
     events: &mut SyncEvents,
 ) -> Result<()>
 where
     R: StateStore,
 {
+    let relocated: BTreeSet<ArtifactTriplet<'_>> = changes
+        .iter()
+        .filter_map(|change| match change {
+            SyncChange::Relocate {
+                target,
+                source,
+                artifact,
+            } => Some((target.as_str(), source.as_str(), artifact.as_str())),
+            _ => None,
+        })
+        .collect();
     let (records, adopted) = index_observed_records(observed);
     let mut pass = RemovalPass {
         live_paths: live_paths_by_source(projection, ctx.config),
@@ -447,6 +460,7 @@ where
     for key in &pass.forgotten {
         forget_ejections(key, &emitted, ctx.registry)?;
     }
+    remove_relocated_copies(relocations, &relocated, ctx, &mut pass, events)?;
     pass.emptied.sweep(ctx.config, ctx.registry, events)
 }
 
@@ -677,6 +691,93 @@ impl LiveArtifacts {
         }
         Ok(true)
     }
+}
+
+fn remove_relocated_copies<R>(
+    relocations: &[Relocation],
+    relocated: &BTreeSet<ArtifactTriplet<'_>>,
+    ctx: &DeployAll<'_, R>,
+    pass: &mut RemovalPass,
+    events: &mut SyncEvents,
+) -> Result<()>
+where
+    R: StateStore,
+{
+    for relocation in relocations {
+        let key = &relocation.record.key;
+        if relocation.clean
+            && !relocated.contains(&(
+                key.target.as_str(),
+                key.source.as_str(),
+                key.artifact.as_str(),
+            ))
+        {
+            continue;
+        }
+        remove_relocated_copy(relocation, ctx, pass, events)?;
+    }
+    Ok(())
+}
+
+/// Removes what a relocated artifact's previous record lists at its old destination once the
+/// registry records the artifact elsewhere; a copy modified since deploy stays in place with a
+/// warning.
+fn remove_relocated_copy<R>(
+    relocation: &Relocation,
+    ctx: &DeployAll<'_, R>,
+    pass: &mut RemovalPass,
+    events: &mut SyncEvents,
+) -> Result<()>
+where
+    R: StateStore,
+{
+    let Relocation {
+        record,
+        from,
+        clean,
+    } = relocation;
+    let Some(current) = ctx.registry.artifact(&record.key)? else {
+        return Ok(());
+    };
+    if orphan_artifact_path(&current).as_ref() == Some(from) {
+        return Ok(());
+    }
+    let kept = || SyncWarning::RelocatedCopyKept {
+        source: record.key.source.clone(),
+        artifact: record.key.artifact.clone(),
+        path: from.clone(),
+    };
+    if !clean {
+        events.push_warning(kept());
+        return Ok(());
+    }
+    let path = match locate_removal(ctx.config, record, ctx.protected) {
+        Ok(Some(path)) => path,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            events.push_warning(SyncWarning::PruneRefused {
+                path: from.clone(),
+                reason: error.to_string(),
+            });
+            return Ok(());
+        }
+    };
+    if !record.linked {
+        if let Removal::Conflict(..) = remove_listed_leaves(record, &path, false, ctx, pass)? {
+            events.push_warning(kept());
+        }
+        return Ok(());
+    }
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_symlink())
+        || overlaps_any_live_path(&path, &pass.live_paths)
+    {
+        return Ok(());
+    }
+    remove_orphan_path(&path)
+        .map_err(|error| Error::Sync(format!("relocate {}: {error}", path.display())))?;
+    super::detach_history_overlay(record, &path, ctx.backend)?;
+    pass.emptied.record(ctx.config, record);
+    Ok(())
 }
 
 pub(super) fn live_paths_by_source(projection: &Projection, config: &Config) -> LivePathsBySource {
@@ -981,7 +1082,14 @@ where
         return Ok(Removal::Kept);
     }
     if !record.linked {
-        return remove_listed_leaves(record, &path, confirmed, ctx, pass);
+        let removal = remove_listed_leaves(record, &path, confirmed, ctx, pass)?;
+        if matches!(
+            removal,
+            Removal::Deleted | Removal::Released(_) | Removal::Vanished
+        ) {
+            registry.remove_artifact(&record.key)?;
+        }
+        return Ok(removal);
     }
     if configured && overlaps_any_live_dest(&path, live_paths, target) {
         if path.exists()
@@ -1231,9 +1339,9 @@ fn checkout_directories(root: &Path) -> Result<Vec<PathBuf>> {
 
 /// Removes what a copy record lists and nothing else: an entry that still matches goes, one that
 /// differs goes once the removal was `confirmed`, and a directory in an entry's place stays. The
-/// record stays whole while an entry changed unasked, or while one lies under a live artifact
-/// that has no record to answer for it. A history deployment loses its Git metadata with its
-/// record.
+/// outcome is `Conflict` while an entry changed unasked, and `Kept` while one lies under a live
+/// artifact that has no record to answer for it; the caller drops the record on any other. A
+/// history deployment loses its Git metadata with its files.
 fn remove_listed_leaves<R>(
     record: &ArtifactRecord,
     root: &Path,
@@ -1329,7 +1437,6 @@ where
         return Ok(Removal::Kept);
     }
     super::detach_history_overlay(record, root, ctx.backend)?;
-    registry.remove_artifact(&record.key)?;
     Ok(if deleted {
         Removal::Deleted
     } else if under_live {
