@@ -37,7 +37,10 @@ let loqui = import loqui in
 & loqui.git
 & {
   github-actions.setup = {
-    rust-cache = { uses = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0" },
+    rust-cache = {
+      uses = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+      "if" = "runner.environment == 'github-hosted'",
+    },
     rustup-components = { run = "mise exec -- rustup component add clippy rustfmt" },
   },
 }
