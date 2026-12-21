@@ -48,13 +48,15 @@ pub fn copy_tree(src: &Path, dst: &Path, allow_symlinks: bool) -> Result<()> {
     }
     for link in &scan.symlinks {
         let to = dst.join(link);
-        let target = std::fs::read_link(src.join(link))
+        let from = src.join(link);
+        let target = std::fs::read_link(&from)
             .map_err(|e| Error::Projection(format!("read link {}: {e}", link.display())))?;
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| Error::Projection(format!("create dir {}: {e}", parent.display())))?;
         }
-        std::os::unix::fs::symlink(&target, &to)
+        let is_file = std::fs::metadata(&from).map_or(true, |m| m.is_file());
+        create_symlink(&target, &to, is_file)
             .map_err(|e| Error::Projection(format!("symlink {}: {e}", to.display())))?;
     }
     Ok(())
@@ -347,6 +349,7 @@ mod tests {
 
     type StoreResult<T> = std::result::Result<T, StateError>;
     use std::collections::BTreeSet;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
@@ -406,6 +409,7 @@ mod tests {
 
     // copy_tree
 
+    #[cfg(unix)]
     #[test]
     fn copy_tree_recreates_symlinks_not_just_regular_files() {
         let root = TempDir::new().expect("tempdir");

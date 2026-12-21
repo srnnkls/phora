@@ -2586,6 +2586,7 @@ dependencies = [
  "rayon",
  "reflink-copy",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

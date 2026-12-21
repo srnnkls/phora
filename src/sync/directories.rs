@@ -334,6 +334,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn replacement_with_same_timestamp_is_enumerated_and_symlinks_are_not_followed() {
         let root = tempfile::tempdir().expect("root");
@@ -370,6 +371,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn unlisted_entries_name_bare_directories_and_special_files() {
         let root = tempfile::tempdir().expect("root");
@@ -396,6 +398,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn entries_no_stamped_record_staged_are_changes() {
         let root = tempfile::tempdir().expect("root");
@@ -429,6 +432,7 @@ mod tests {
         assert!(snapshot(root.path(), &record).expect("snapshot").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn root_symlink_preserves_legacy_foreign_descendant_detection() {
         let root = tempfile::tempdir().expect("root");

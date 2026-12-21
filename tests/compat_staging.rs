@@ -14,6 +14,7 @@
 //! Serialized under `tests/compat/staging/` — a directory distinct from the T002
 //! `tests/compat/serialized/` matrix — so the two baselines never race on a shared
 //! fixture write.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

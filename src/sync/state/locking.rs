@@ -1,6 +1,5 @@
 use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -181,10 +180,24 @@ pub(crate) fn lock_existing(state_dir: &Path) -> std::result::Result<StateLock, 
 }
 
 /// Whether `file` is still the file at `path`.
+#[cfg(unix)]
 fn is_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
     let held = file.metadata()?;
     match std::fs::metadata(path) {
         Ok(now) => Ok(held.dev() == now.dev() && held.ino() == now.ino()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether `file` is still the file at `path`, by volume serial number and file index.
+#[cfg(windows)]
+fn is_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    let held = same_file::Handle::from_file(file.try_clone()?)?;
+    match same_file::Handle::from_path(path) {
+        Ok(now) => Ok(held == now),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }

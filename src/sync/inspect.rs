@@ -544,6 +544,18 @@ fn link_matches(path: &Path, mf: &ManifestFile) -> Result<bool> {
     Ok(bytes.len() as u64 == mf.size && blake3::hash(&bytes).to_hex().as_str() == mf.blake3)
 }
 
+#[cfg(unix)]
+fn same_file_identity(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    a.ino() == b.ino() && a.dev() == b.dev()
+}
+
+/// Windows exposes no stable `Metadata` file index; the creation time stands in for it.
+#[cfg(windows)]
+fn same_file_identity(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    a.created().ok() == b.created().ok()
+}
+
 /// `None` declines the refresh on any uncertainty (read error, re-stat error, mid-flight
 /// change, hash mismatch); `Some` is a revalidated stat whose bytes matched `mf.blake3`.
 fn revalidate_file(
@@ -552,7 +564,6 @@ fn revalidate_file(
     mf: &ManifestFile,
 ) -> Result<Option<ScannedFile>> {
     use std::io::Read;
-    use std::os::unix::fs::MetadataExt;
 
     let Ok(mut file) = std::fs::File::open(file_path) else {
         return Ok(None);
@@ -565,7 +576,7 @@ fn revalidate_file(
     }
     // Closes the path-resolution TOCTOU: the opened fd must be the same inode the caller's
     // no-follow pre-stat saw, else a mid-validation path swap could mask content drift.
-    if pre.ino() != meta.ino() || pre.dev() != meta.dev() {
+    if !same_file_identity(&pre, meta) {
         return Ok(None);
     }
 
@@ -656,6 +667,7 @@ fn managed_observation(
 mod tests {
     use super::*;
     use crate::sync::state::FileStateStore;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
@@ -1188,6 +1200,7 @@ mod tests {
     /// A symlink deployed at the key, pointing at a live directory, with a linked record
     /// whose sentinel commit deliberately mismatches `expected_commit`. The linked
     /// short-circuit must fire BEFORE the commit/source Foreign check, yielding Linked.
+    #[cfg(unix)]
     #[test]
     fn linked_record_reads_linked_not_foreign_despite_commit_mismatch() {
         let (_state_dir, reg) = registry();
@@ -1213,6 +1226,7 @@ mod tests {
 
     /// Even when the symlink target's content diverges from anything recorded, a linked
     /// artifact must never be reported Modified — it is quarantined from per-file drift.
+    #[cfg(unix)]
     #[test]
     fn linked_record_never_reads_modified_when_target_content_differs() {
         let (_state_dir, reg) = registry();
@@ -1238,6 +1252,7 @@ mod tests {
 
     /// A dangling linked symlink (its target deleted): `try_exists` follows the link and
     /// returns Ok(false), so the state is Missing — and the call must not crash.
+    #[cfg(unix)]
     #[test]
     fn dangling_linked_symlink_reads_missing_without_crashing() {
         let (_state_dir, reg) = registry();
@@ -1695,6 +1710,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn modified_when_symlink_present_and_disallowed() {
         let (_state_dir, reg) = registry();

@@ -39,7 +39,7 @@ pub use plan::{plan_target, project_workspace};
 use crate::projection::build::projected_artifact_keys;
 use crate::projection::build::projected_artifacts;
 use crate::projection::model::{ArtifactRelativePath, Projection};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use crate::sync::model::ReconciliationPolicy;
 
 pub(crate) use preview::offered_leaves;
@@ -78,10 +78,12 @@ use target::{
     resolve_conflicts_reusing,
 };
 
+#[cfg(all(test, unix))]
+use crate::sync::inspect::check_artifact_state;
 #[cfg(test)]
 use {
     crate::config::LayoutKind, crate::lock::LockedSource,
-    crate::projection::diagnostic::ProjectionWarning, crate::sync::inspect::check_artifact_state,
+    crate::projection::diagnostic::ProjectionWarning,
 };
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -98,6 +98,7 @@ fn resolved_git_map(
     )
 }
 
+#[cfg(unix)]
 fn resolved_worktree_map(store: &dyn SourceStore, name: &str, root: &Path) -> ResolvedSourceMap {
     let resolved = store
         .resolve(
@@ -3415,6 +3416,7 @@ fn sync_modified_artifact_persists_no_refresh_for_touched_identical_sibling() {
 
 /// H1: without `Linked` in the `matches!` guard at the deploy closure, Linked falls to
 /// `None => Overwrite` and re-deploys every sync; this pins the no-op.
+#[cfg(unix)]
 fn assert_linked_artifact_state(dst: &Path, registry: &FileStateStore) {
     let state = check_artifact_state(
         dst,
@@ -3433,6 +3435,7 @@ fn assert_linked_artifact_state(dst: &Path, registry: &FileStateStore) {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn second_deploy_over_correct_link_is_a_noop() {
     use std::os::unix::fs::symlink;
@@ -9205,6 +9208,7 @@ fn orphaned_link_staging_does_not_wedge_next_deploy() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn stale_link_with_wrong_target_is_repointed() {
     let fx = build_sync_fixture();
@@ -9253,6 +9257,7 @@ fn stale_link_with_wrong_target_is_repointed() {
 // legs is the dst TYPE (real dir vs symlink), which is what these tests assert.
 
 /// A by-source copy config for `dev-src` sharing the link leg's dst path.
+#[cfg(unix)]
 fn by_source_copy_config(url: &str, target_path: &Path) -> Config {
     config_one_source_one_target("dev-src", url, "dest", target_path, "by-source")
 }
@@ -15282,6 +15287,7 @@ mod leaf_granular_deploy_tests {
         (src, url)
     }
 
+    #[cfg(unix)]
     fn build_link_tree_with_nested_plug_dir() -> TempDir {
         let td = TempDir::new().expect("link tree tempdir");
         let base = td.path();
@@ -15293,6 +15299,7 @@ mod leaf_granular_deploy_tests {
         td
     }
 
+    #[cfg(unix)]
     fn build_flat_two_leaf_link_tree() -> TempDir {
         let td = TempDir::new().expect("link tree tempdir");
         let base = td.path();
@@ -16723,6 +16730,7 @@ mod leaf_granular_deploy_tests {
         (src, url)
     }
 
+    #[cfg(unix)]
     fn build_link_tree_with_secret() -> TempDir {
         let td = TempDir::new().expect("link tree tempdir");
         let base = td.path();
@@ -17699,6 +17707,7 @@ mod state_lifecycle_data_model {
     }
 }
 
+#[cfg(unix)]
 mod state_lifecycle_probe {
     use std::io::ErrorKind;
     use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -17875,6 +17884,7 @@ mod state_lifecycle_probe {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn probe_proves_a_deleted_root_only_when_every_absence_clause_holds() {
         let (_tmp, base) = canonical_tmp();
@@ -17961,6 +17971,7 @@ mod state_lifecycle_probe {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn probe_resolves_destinations_of_a_deleted_root_against_the_recorded_root() {
         let (_tmp, base) = canonical_tmp();
@@ -18096,6 +18107,7 @@ mod state_lifecycle_probe {
     }
 }
 
+#[cfg(unix)]
 mod state_lifecycle_removal {
     use std::io::ErrorKind;
     use std::path::Path;
@@ -18348,6 +18360,7 @@ mod state_lifecycle_removal {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn acquiring_the_lock_through_a_dangling_state_lock_symlink_fails_within_the_timeout() {
         let (_tmp, base) = canonical_tmp();

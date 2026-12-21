@@ -389,7 +389,7 @@ fn read_worktree_manifest(imported: &str, root: &str) -> Result<TransitiveManife
     }
     crate::source::transitive::read_worktree_manifest(root).map_err(|source| {
         Error::TransitiveSource {
-            name: imported.to_owned(),
+            name: imported.into(),
             depth: 1,
             source,
         }
@@ -417,7 +417,7 @@ fn acquire_import_manifest(
         manifest_resolve_policy(policy),
     )
     .map_err(|source| Error::TransitiveSource {
-        name: imported.to_owned(),
+        name: imported.into(),
         depth: 1,
         source,
     })
@@ -1135,7 +1135,7 @@ fn fetch_manifest(
         manifest_resolve_policy(pins.policy),
     )
     .map_err(|source| Error::TransitiveSource {
-        name: name.to_owned(),
+        name: name.into(),
         depth,
         source,
     })

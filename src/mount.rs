@@ -42,7 +42,7 @@ impl NormalPath {
     }
 }
 
-/// Statx `mnt_id` on Linux, `st_dev` on macOS; valid within one boot, never persisted.
+/// Statx `mnt_id` on Linux, `st_dev` on macOS, the volume prefix on Windows; valid within one boot, never persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MountId(u64);
 
@@ -61,11 +61,28 @@ impl MountId {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
     pub fn of(path: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt as _;
 
         Ok(Self(std::fs::metadata(path)?.dev()))
+    }
+
+    /// The volume prefix (drive letter or UNC share) of the canonical path.
+    #[cfg(windows)]
+    pub fn of(path: &Path) -> std::io::Result<Self> {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let canonical = std::fs::canonicalize(path)?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        if let Some(Component::Prefix(prefix)) = canonical.components().next() {
+            prefix
+                .as_os_str()
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .hash(&mut hasher);
+        }
+        Ok(Self(hasher.finish()))
     }
 }
 
@@ -127,7 +144,7 @@ impl CurrentAnchor {
     }
 
     /// Replaces the encryption and canonicalize lookups, standing in for another volume.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[must_use]
     pub(crate) fn with_lookups(
         self,

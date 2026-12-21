@@ -556,7 +556,9 @@ mod tests {
     const EDITOR_OPTS_CONTENT: &[u8] = b"-- nested opts\nreturn {}\n";
     const EDITOR_RUN_CONTENT: &[u8] = b"#!/bin/sh\necho run\n";
     const EDITOR_NOTES_CONTENT: &[u8] = b"scratch notes, excluded by **/*.bak\n";
+    #[cfg(unix)]
     const LINK_NAME: &str = "link";
+    #[cfg(unix)]
     const LINK_TARGET: &str = "init.lua";
 
     struct ExportFixture {
@@ -604,17 +606,24 @@ mod tests {
             &["update-index", "--chmod=+x", "editor/bin/run.sh"],
         );
 
-        std::os::unix::fs::symlink(LINK_TARGET, linky.join(LINK_NAME)).unwrap();
-        run_git(src_path, &["add", "linky/link"]);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(LINK_TARGET, linky.join(LINK_NAME)).unwrap();
+            run_git(src_path, &["add", "linky/link"]);
+        }
 
         let commit = commit_export_repo(src_path);
 
-        let link_mode =
-            String::from_utf8(run_git(src_path, &["ls-files", "-s", "linky/link"]).stdout).unwrap();
-        assert!(
-            link_mode.starts_with("120000"),
-            "linky/link must be committed as a git symlink (120000), got: {link_mode}"
-        );
+        #[cfg(unix)]
+        {
+            let link_mode =
+                String::from_utf8(run_git(src_path, &["ls-files", "-s", "linky/link"]).stdout)
+                    .unwrap();
+            assert!(
+                link_mode.starts_with("120000"),
+                "linky/link must be committed as a git symlink (120000), got: {link_mode}"
+            );
+        }
         let run_mode =
             String::from_utf8(run_git(src_path, &["ls-files", "-s", "editor/bin/run.sh"]).stdout)
                 .unwrap();
@@ -3455,6 +3464,7 @@ path = "srnnkls/tropos"
         );
     }
 
+    #[cfg(unix)]
     struct SweepAdministration {
         dangling: WorktreeAdminId,
         mismatched: WorktreeAdminId,
@@ -3462,6 +3472,7 @@ path = "srnnkls/tropos"
         foreign_deploy: TempDir,
     }
 
+    #[cfg(unix)]
     fn seed_sweep_administration(
         worktrees: &std::path::Path,
         pins: &std::path::Path,
@@ -3509,6 +3520,7 @@ path = "srnnkls/tropos"
         }
     }
 
+    #[cfg(unix)]
     fn assert_sweep_results(
         administration: &SweepAdministration,
         worktrees: &std::path::Path,

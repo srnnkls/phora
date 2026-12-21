@@ -217,6 +217,7 @@ pub struct DirectoryStamp {
 }
 
 impl DirectoryStamp {
+    #[cfg(unix)]
     pub(crate) fn new(path: PathBuf, meta: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt as _;
         Self {
@@ -225,6 +226,26 @@ impl DirectoryStamp {
             inode: meta.ino(),
             mtime_secs: meta.mtime(),
             mtime_nanos: meta.mtime_nsec(),
+        }
+    }
+
+    /// Windows has no stable `Metadata` file index, so the creation time stands in for the
+    /// inode: a directory replaced at its path is a new directory with a new creation time.
+    #[cfg(windows)]
+    pub(crate) fn new(path: PathBuf, meta: &std::fs::Metadata) -> Self {
+        let since_epoch = |time: std::io::Result<std::time::SystemTime>| {
+            time.ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .unwrap_or_default()
+        };
+        let created = since_epoch(meta.created());
+        let modified = since_epoch(meta.modified());
+        Self {
+            path,
+            device: 0,
+            inode: u64::try_from(created.as_nanos()).unwrap_or(u64::MAX),
+            mtime_secs: i64::try_from(modified.as_secs()).unwrap_or(i64::MAX),
+            mtime_nanos: i64::from(modified.subsec_nanos()),
         }
     }
 }
