@@ -716,3 +716,68 @@ fn frozen_reads_transitive_manifest_offline_without_fetching() {
         "a fully-pinned frozen run must emit no frozen-miss diagnostic; got: {frozen_stderr}"
     );
 }
+
+#[test]
+fn transitive_path_dep_with_absolute_local_git_remote_writes_no_lock() {
+    let dep = TempDir::new().expect("dep repo");
+    dep_repo_custom(
+        dep.path(),
+        "[sources.private]\ngit = \"/etc\"\n\n\
+         [targets.private]\npath = \"private\"\nsources = [\"private\"]\n",
+    );
+
+    let fixture = build_fixture();
+    let config = format!(
+        "[sources.dep]\npath = {:?}\ntransitive = true\n\n\
+         [targets.home]\npath = \"~/deploy\"\nsources = [\"dep\"]\n",
+        dep.path().to_string_lossy(),
+    );
+    write(&fixture.cwd.path().join("phora.toml"), config.as_bytes());
+
+    let out = run(&fixture, &["sync"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "an escaping transitive remote must fail; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(TRANSITIVE_ESCAPE_DIAGNOSTIC),
+        "the rejection must emit the named escape diagnostic `{TRANSITIVE_ESCAPE_DIAGNOSTIC}`, \
+         got: {stderr}"
+    );
+    assert!(
+        !fixture.cwd.path().join("phora.lock").exists(),
+        "rejecting an escaping transitive remote must write no lock"
+    );
+}
+
+#[test]
+fn transitive_sync_ignores_a_dep_shipped_lock() {
+    let dep = TempDir::new().expect("dep repo");
+    write(
+        &dep.path().join("phora.lock"),
+        b"this is deliberately not a valid lock\npreimage = \"blake3:evil\"\n",
+    );
+    dep_repo_custom(dep.path(), "version = 1\n\n[offers.default]\n");
+
+    let fixture = build_fixture();
+    let config = format!(
+        "version = 1\n\n[sources.dep]\ngit = {:?}\ntransitive = true\n\n\
+         [targets.home]\npath = \"~/deploy\"\nsources = [\"dep\"]\n",
+        dep.path().to_string_lossy(),
+    );
+    write(&fixture.cwd.path().join("phora.toml"), config.as_bytes());
+
+    let out = run(&fixture, &["sync"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "transitive manifest loading must ignore a dep-shipped phora.lock; stderr: {stderr}"
+    );
+    let lock = std::fs::read_to_string(fixture.cwd.path().join("phora.lock"))
+        .expect("a successful transitive sync writes the consumer lock");
+    assert!(
+        !lock.contains("blake3:evil"),
+        "a dep-shipped lock must not leak into the consumer lock: {lock}"
+    );
+}
