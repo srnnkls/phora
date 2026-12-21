@@ -30,7 +30,7 @@ pub use snapshot::{
     SourceEntry, SourceIdentity, SourceLocation, SourceStore, SourceTimestamp, digest_snapshot,
 };
 pub(crate) use worktree::walk_worktree;
-pub use worktree::{capture_worktree, is_local_path, read_local_head};
+pub use worktree::{capture_worktree, is_local_path};
 pub use worktree_deploy::{
     WorktreeAdminId, WorktreeDeployRequest, WorktreeDeployment, WorktreeMirrorAddress,
     WorktreeMirrorGuard, WorktreeObservationLevel, WorktreeObservationLock,

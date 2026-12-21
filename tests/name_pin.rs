@@ -3,7 +3,7 @@
 
 use std::str::FromStr;
 
-use phora::projection::model::ArtifactName;
+use phora::projection::model::{ArtifactName, TargetName};
 use phora::source::SourceName;
 
 #[test]
@@ -96,6 +96,32 @@ fn source_name_rejects_path_separators() {
         assert!(
             SourceName::from_str(name).is_err(),
             "{name:?} contains a path separator and must be rejected"
+        );
+    }
+}
+
+#[test]
+fn source_name_rejects_colon_and_reserved_device_names() {
+    for name in ["a:b", "NUL"] {
+        assert!(
+            SourceName::from_str(name).is_err(),
+            "{name:?} must be rejected (safe_component parity)"
+        );
+    }
+}
+
+#[test]
+fn target_name_accepts_a_component_and_rejects_traversal() {
+    assert_eq!(
+        TargetName::from_str("target")
+            .expect("a normal target name must be accepted")
+            .as_str(),
+        "target"
+    );
+    for name in ["", "..", "../target", "a/b"] {
+        assert!(
+            TargetName::from_str(name).is_err(),
+            "{name:?} must be rejected (safe_component parity)"
         );
     }
 }

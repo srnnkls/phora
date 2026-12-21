@@ -355,6 +355,7 @@ impl ProgressSink for HumanSink {
                 .iter()
                 .map(|source| (source.clone(), how, elapsed)),
         );
+        resolve.finished.sort_by(|(a, ..), (b, ..)| a.cmp(b));
         self.resolve_status(&run);
     }
 
@@ -470,6 +471,26 @@ mod tests {
             .collect();
         assert_eq!(outcomes, [("a", Fetched::Network), ("b", Fetched::Cached)]);
         assert!(run.resolve.active.is_empty());
+    }
+
+    #[test]
+    fn sources_are_listed_by_name_whatever_order_they_finish_in() {
+        let sink = sink();
+        for name in ["b", "c", "a"] {
+            let fetch = FetchId {
+                mirror: name.to_owned(),
+                sources: vec![name.to_owned()],
+            };
+            sink.fetch_finished(&fetch, FetchOutcome::Cached);
+        }
+        let run = sink.run();
+        let names: Vec<&str> = run
+            .resolve
+            .finished
+            .iter()
+            .map(|(name, ..)| name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "b", "c"]);
     }
 
     #[test]
