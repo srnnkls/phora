@@ -1,6 +1,6 @@
 let loqui = import loqui in
 {
-  gens = "0.3.1",
+  gens = "0.3.2",
   registries = {
     loqui = {
       git = "github:srnnkls/loqui",
