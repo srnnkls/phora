@@ -1,9 +1,10 @@
 //! `bind` / `unbind` edit a target written as an inline table with dotted `sources` keys.
 
 use std::path::Path;
-use std::process::Command;
 
 use tempfile::TempDir;
+
+mod common;
 
 const MAIN: &str = "version = 1\n\n[sources.fas]\npath = \"/tmp/fas\"\n\n\
                     [sources.fas-rules]\npath = \"/tmp/fas\"\n\n\
@@ -12,10 +13,9 @@ const MAIN: &str = "version = 1\n\n[sources.fas]\npath = \"/tmp/fas\"\n\n\
 const LOCAL_HEAD: &str = "# local overrides\n[targets]\n# the fas target\n";
 
 fn phora(cwd: &Path, args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_phora"))
+    let out = common::phora_command(cwd)
         .args(args)
         .current_dir(cwd)
-        .env("HOME", cwd.join("home"))
         .output()
         .expect("phora runs");
     assert!(

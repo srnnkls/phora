@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use tempfile::TempDir;
 mod common;
 
@@ -172,7 +172,7 @@ sources.tropos = {{ {binding} }}
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_phora"))
+        common::phora_command(self.root.path())
             .args(args)
             .current_dir(&self.project)
             .env(
@@ -358,7 +358,7 @@ fn a_repo_builds_its_own_offer_when_it_syncs_itself() {
             fixture.harness(COPY_INPUT)
         ),
     );
-    let out = Command::new(env!("CARGO_BIN_EXE_phora"))
+    let out = common::phora_command(fixture.root.path())
         .arg("sync")
         .current_dir(&fixture.package)
         .env("GIT_CONFIG_GLOBAL", fixture.root.path().join("gitconfig"))

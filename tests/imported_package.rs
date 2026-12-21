@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use tempfile::TempDir;
 mod common;
 
@@ -134,7 +134,7 @@ transitive = true
 }
 
 fn run(package: &Package, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_phora"))
+    common::phora_command(package.root.path())
         .args(args)
         .current_dir(&package.project)
         .env("GIT_CONFIG_GLOBAL", package.root.path().join("gitconfig"))
