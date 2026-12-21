@@ -18,7 +18,6 @@ let loqui = import loqui in
       fast = {
         fmt = { glob = rust_glob, check = "cargo fmt --check", fix = "cargo fmt" },
         clippy = { glob = rust_glob, check = "cargo clippy --all-targets -- -D warnings" },
-        arch = { glob = ["src/**/*.rs", "scripts/arch-check.sh"], check = "./scripts/arch-check.sh ." },
       },
       heavy = {
         test = { glob = rust_glob, check = "cargo nextest run && cargo test --doc" },
@@ -37,7 +36,10 @@ let loqui = import loqui in
 & loqui.git
 & {
   github-actions.setup = {
-    rust-cache = { uses = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0" },
+    rust-cache = {
+      uses = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+      "if" = "runner.environment == 'github-hosted'",
+    },
     rustup-components = { run = "mise exec -- rustup component add clippy rustfmt" },
   },
 }
