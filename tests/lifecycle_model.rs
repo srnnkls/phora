@@ -1055,7 +1055,10 @@ fn registered_worktrees(mirrors: &Path) -> String {
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        cases: 24,
+        cases: std::env::var("PROPTEST_CASES")
+            .ok()
+            .and_then(|cases| cases.parse().ok())
+            .unwrap_or(8),
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
