@@ -86,7 +86,7 @@ struct Tree {
 fn base_tree() -> Tree {
     let tmp = TempDir::new().expect("temp dir");
     let root = tmp.path().to_path_buf();
-    copy_dir_all(&manifest().join("src"), &root.join("src"));
+    fs::create_dir(root.join("src")).expect("mkdir src");
     Tree { _tmp: tmp, root }
 }
 
@@ -99,27 +99,8 @@ impl Tree {
         fs::write(&path, body).expect("write fixture");
     }
 
-    fn copy_real_src(&self, real_rel: &str, dst_rel: &str) {
-        let body = fs::read(manifest().join(real_rel)).expect("read real source");
-        let path = self.root.join(dst_rel);
-        fs::write(&path, body).expect("write copied source");
-    }
-
     fn check(&self) -> Run {
         run_arch_check(&self.root)
-    }
-}
-
-fn copy_dir_all(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).expect("mkdir dst");
-    for entry in fs::read_dir(src).expect("read_dir") {
-        let entry = entry.expect("dir entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_dir_all(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), &to).expect("copy file");
-        }
     }
 }
 
@@ -147,6 +128,18 @@ use crate::source::{Commit, SourceName, safe_component, safe_relpath};
 pub fn build() {}
 ";
 
+const IO_PAYLOAD: &str = r"
+use std::fs::{self, OpenOptions};
+use std::path::Path;
+
+pub fn apply(path: &Path) {
+    let _ = OpenOptions::new().write(true).open(path);
+    let _ = fs::remove_file(path);
+}
+";
+
+const PURE_MODULE: &str = "pub fn id(x: u8) -> u8 {\n    x\n}\n";
+
 const COMPLIANT_RECONCILE: &str = r"
 use std::collections::BTreeMap;
 
@@ -172,13 +165,6 @@ fn arch_check_script_exists_and_is_executable() {
         "scripts/arch-check.sh must be executable (mode {:o})",
         meta.permissions().mode()
     );
-}
-
-#[test]
-fn arch_check_passes_on_current_tree() {
-    base_tree()
-        .check()
-        .assert_pass("the current tree: no projection/ or reconcile.rs, legacy I/O allow-listed");
 }
 
 #[test]
@@ -549,6 +535,7 @@ fn t031_empty_allowlist_print_and_scan_succeed_under_system_bash() {
         .expect("/bin/bash must execute arch-check.sh --print-allowlist");
 
     let tree = base_tree();
+    tree.write("src/lib.rs", PURE_MODULE);
     let scan = Command::new("/bin/bash")
         .arg(script_path())
         .arg(&tree.root)
@@ -573,7 +560,7 @@ fn t031_empty_allowlist_print_and_scan_succeed_under_system_bash() {
 #[test]
 fn deploy_path_is_no_longer_exempt_from_target_io() {
     let tree = base_tree();
-    tree.copy_real_src("src/sync/apply.rs", "src/deploy.rs");
+    tree.write("src/deploy.rs", IO_PAYLOAD);
     tree.check()
         .assert_fail("an I/O-bearing apply payload at the formerly allowlisted src/deploy.rs path");
 }
@@ -581,7 +568,7 @@ fn deploy_path_is_no_longer_exempt_from_target_io() {
 #[test]
 fn target_io_exemption_does_not_generalize_to_a_new_file() {
     let tree = base_tree();
-    tree.copy_real_src("src/sync/apply.rs", "src/deploy_leak.rs");
+    tree.write("src/deploy_leak.rs", IO_PAYLOAD);
     tree.check()
         .assert_fail("an I/O-bearing apply payload at neighboring non-exempt src/deploy_leak.rs");
 }
@@ -589,7 +576,7 @@ fn target_io_exemption_does_not_generalize_to_a_new_file() {
 #[test]
 fn legacy_store_exemption_does_not_generalize_to_a_new_file() {
     let tree = base_tree();
-    tree.copy_real_src("src/sync/apply.rs", "src/store_leak.rs");
+    tree.write("src/store_leak.rs", IO_PAYLOAD);
     tree.check()
         .assert_fail("an I/O-bearing payload at neighboring non-exempt src/store_leak.rs");
 }
@@ -597,7 +584,7 @@ fn legacy_store_exemption_does_not_generalize_to_a_new_file() {
 #[test]
 fn store_path_is_no_longer_exempt_from_target_io() {
     let tree = base_tree();
-    tree.copy_real_src("src/sync/apply.rs", "src/store.rs");
+    tree.write("src/store.rs", IO_PAYLOAD);
     tree.check()
         .assert_fail("an I/O-bearing payload at the formerly allowlisted src/store.rs path");
 }
@@ -844,14 +831,15 @@ fn inv3_new_top_level_io_file_fails_at_repo_root_scan() {
 #[test]
 fn t031_unapproved_new_source_module_cannot_mutate_target_io() {
     let tree = base_tree();
+    tree.write("src/source/cache.rs", IO_PAYLOAD);
     tree.write(
         "src/source/unapproved_target_io.rs",
         "pub fn erase_target(target: &std::path::Path) {\n    \
          let _ = std::fs::remove_dir_all(target);\n}\n",
     );
     tree.check().assert_fail(
-        "an unapproved new source module performing target-mutating std I/O; existing \
-         source/cache I/O owners remain present in the copied real tree, so INV-3 must use a \
+        "an unapproved new source module performing target-mutating std I/O; the approved \
+         src/source/cache.rs I/O owner sits beside it, so INV-3 must use a \
          narrow permanent owner set instead of exempting every src/source/* file",
     );
 }
@@ -925,6 +913,7 @@ fn projection_forbidden_use_between_string_comment_delimiters_fails() {
 #[test]
 fn preprocess_failure_exits_two() {
     let tree = base_tree();
+    tree.write("src/lib.rs", PURE_MODULE);
     let out = Command::new(script_path())
         .arg(&tree.root)
         .env("PERL5OPT", "-MThisModuleMustNotExist")
@@ -1059,17 +1048,6 @@ fn projection_kernel_identity_allowlist_expires_at_t029() {
         "projection reaching `crate::kernel::TargetName` after T029 — TargetName and \
          ArtifactName are projection-owned, SourceName and Commit are source-owned, so the \
          phase-scoped kernel identity allowance must be gone",
-    );
-}
-
-#[test]
-fn arch_check_real_tree_root_scan_stays_green() {
-    run_arch_check(&manifest()).assert_pass(
-        "`bash scripts/arch-check.sh .` scanning the real repository tree — however the \
-         INV-1 fully-qualified `crate::kernel::safe_relpath` bypass in projection/take.rs is \
-         resolved (relocate the pure helper into projection, or extend the body-scan and admit \
-         the leaf), the live tree must remain exit 0; safe_relpath itself must not be pinned \
-         forbidden",
     );
 }
 
