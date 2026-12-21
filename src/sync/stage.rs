@@ -1320,7 +1320,7 @@ mod tests {
 
         assert!(
             matches!(err, SourceError::SymlinkNotAllowed { .. }),
-            "must be a real symlink-policy rejection, not the unimplemented stub: {err}"
+            "must be a symlink-policy rejection: {err}"
         );
         let msg = err.to_string();
         assert!(
@@ -1562,7 +1562,7 @@ mod tests {
         );
     }
 
-    // ---- StagedArtifact.vars_digest (TPH-010) ----
+    // ---- StagedArtifact.vars_digest --------------
 
     /// Every leaf under the `art` subtree, mapped to its suffix-stripped dir-relative dest.
     fn art_leaves(fixture: &ExportFixture) -> Vec<ProjectedLeaf> {
@@ -1621,7 +1621,7 @@ mod tests {
         assert_eq!(
             result.vars_digest, None,
             "a feature-free artifact (no `.tmpl`, no template rendered) must report vars_digest = \
-             None even when vars are present, so a vars change leaves it untouched (INV-8), got {:?}",
+             None even when vars are present, so a vars change leaves it untouched, got {:?}",
             result.vars_digest
         );
     }
@@ -1694,7 +1694,7 @@ mod tests {
         );
     }
 
-    // ---- mapped export (leaf aliasing, T2b) ----
+    // ---- mapped export (leaf aliasing) ---------
 
     const MAP_TOP_CONTENT: &[u8] = b"# top-level agents\n";
     const MAP_NESTED_CONTENT: &[u8] = b"# nested agents\n";
@@ -1951,7 +1951,7 @@ mod tests {
         );
     }
 
-    // ---- CLIFF-UNIFOLD-005: non-ASCII deployed-name case-collision + casefold divergence ----
+    // ---- non-ASCII deployed-name case-collision + casefold divergence -----------------------
 
     #[test]
     fn export_rejects_deployed_names_colliding_only_by_latin_accented_case() {

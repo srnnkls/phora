@@ -1,4 +1,4 @@
-//! CLIFF-FROZEN-004: `sync --frozen` on a read-only state root.
+//! `sync --frozen` on a read-only state root.
 
 #![cfg(unix)]
 

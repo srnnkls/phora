@@ -414,7 +414,7 @@ mod collapse_tests {
         assert_warnings(&p, &[]);
     }
 
-    // ---- 5. D16: within-dir exclude under LINK blocks collapse, warns, falls back ----
+    // ---- 5. within-dir exclude under LINK blocks collapse, warns, falls back ---------
 
     #[test]
     fn link_within_dir_exclude_blocks_collapse_falls_back_per_leaf_and_warns() {
@@ -445,7 +445,7 @@ mod collapse_tests {
         assert_warnings(&p, &[lost("d")]);
     }
 
-    // ---- 6. D5/D16: within-dir exclude under COPY does NOT block — collapses, no warning ----
+    // ---- 6. within-dir exclude under COPY does NOT block — collapses, no warning ------------
 
     #[test]
     fn copy_within_dir_exclude_does_not_block_collapse_and_emits_no_warning() {
@@ -456,7 +456,7 @@ mod collapse_tests {
         assert_warnings(&p, &[]);
     }
 
-    // ---- 7. a per-leaf rename touching the dir blocks collapse (per-leaf, no D16 warning) ----
+    // ---- 7. a per-leaf rename touching the dir blocks collapse (per-leaf, no fallback warning) ----
 
     #[test]
     fn link_per_leaf_rename_in_a_dir_blocks_collapse_without_a_lost_collapse_warning() {
@@ -768,7 +768,7 @@ mod collapse_tests {
         );
     }
 
-    // ---- 19. no per-leaf D16 fallback ⇒ no loss (clean collapsed descendant) ----
+    // ---- 19. no per-leaf fallback ⇒ no loss (clean collapsed descendant) --------
 
     #[test]
     fn a_link_blocked_ancestor_with_a_clean_collapsed_descendant_does_not_warn() {

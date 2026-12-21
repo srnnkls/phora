@@ -4,7 +4,7 @@ shell: tests/scrut/fixture
 
 # Phora Selection Model
 
-End-to-end acceptance for the redesigned selection model: the source publishes an
+End-to-end acceptance for the selection model: the source publishes an
 *offer* (`include` − `exclude`), and the consumer binding subsets that offer into
 deployed artifacts with a `take` table — literal leaves, rename pairs, and a
 `take = []` that deploys nothing. It also exercises the model's guard rails: a
@@ -152,8 +152,7 @@ empty
 
 The offer exposes two distinct leaves and the binding takes both. After narrowing
 the `take` to drop one, `phora sync --prune` removes exactly that orphaned artifact
-and leaves its sibling in place — the prune is leaf-granular, never wholesale
-(RQ-5 / SMR-033).
+and leaves its sibling in place — the prune is leaf-granular, never wholesale.
 
 ```scrut
 $ rm -rf target-home "$XDG_STATE_HOME/phora/projects" phora.lock && mkdir target-home && cat > phora.toml <<TOML
@@ -248,7 +247,7 @@ pruned-one
 A `take` rename may not write outside the deploy root. A `../` destination is
 rejected with the structured selection diagnostic — `selection:` < `matched
 against:` < `remedy:` < `to debug:` — and the kernel take rejection renders the
-literal `phora explain <target> <source> <path>` debug placeholder (SMR-063).
+literal `phora explain <target> <source> <path>` debug placeholder.
 
 ```scrut
 $ cat > phora.toml <<TOML

@@ -13,7 +13,7 @@ global `pre_sync` and `post_sync` hooks bracket the run as a whole.
 This suite walks that surface end to end: when each scope fires and in what
 order against the deploy, the change set a hook is handed, what a failure does to
 the run under each on-fail policy, how `--no-hooks` suppresses execution, and why
-hook-shaped config inside a *synced source tree* is inert (INV-1).
+hook-shaped config inside a *synced source tree* is inert.
 
 Each scenario works in its own project directory beside the others, with a source
 repository `src-proj` holding `editor/` and `lint/`. Hooks run in the project
@@ -318,7 +318,7 @@ $ test -e hook.log && echo fired || echo suppressed
 suppressed
 ```
 
-## INV-1 inertness and global post_sync
+## Synced-tree hook inertness and global post_sync
 
 Hooks come only from your own config, never from a synced source tree — a
 downloaded repo that happens to carry its own `phora.toml` is inert content, read
@@ -385,7 +385,7 @@ $ test -f target-home/payload/phora.toml && echo present
 present
 ```
 
-INV-1: the synced tree's hook never executed, neither in the project nor in the
+The synced tree's hook never executed, neither in the project nor in the
 deployed tree.
 
 ```scrut

@@ -25,7 +25,7 @@ pub enum HookStatus {
     Failure,
 }
 
-/// One dispatched hook's identity and outcome, for per-hook reporting (TPH-004).
+/// One dispatched hook's identity and outcome, for per-hook reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookOutcome {
     pub hook_id: String,

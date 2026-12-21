@@ -1,4 +1,4 @@
-//! TDEP-CONFINE-OBSERVERS-001: the read-only observers (preview, verify) resolve and inject the
+//! The read-only observers (preview, verify) resolve and inject the
 //! composed transitive graph, and `verify` hard-gates an untrusted, stripped `on_change` hook so
 //! CI catches a composed artifact that is deployed but not post-processed.
 

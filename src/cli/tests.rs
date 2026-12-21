@@ -188,7 +188,7 @@ fn sync_without_frozen_flag_defaults_to_false() {
     assert!(!frozen, "absent --frozen must default frozen=false");
 }
 
-// TDEP-TRUST-CLI-001: `phora trust` CLI surface
+// `phora trust` CLI surface
 
 #[test]
 fn trust_parses_source_positional() {
@@ -1440,7 +1440,7 @@ fn insert_source_uses_standard_table_blocks_not_inline() {
     );
 }
 
-// ── HAS-004: add writes symbolic host/path (both writer paths) ──
+// ── add writes symbolic host/path (both writer paths) ───────────
 
 use crate::source::Protocol;
 
@@ -1601,7 +1601,7 @@ fn full_https_url_stays_a_literal_git_remote_not_symbolic() {
     );
 }
 
-// ── ARCH-005: symbolic forge add writes `host` + `repo` (not `host` + `path`) ──
+// ── symbolic forge add writes `host` + `repo` (not `host` + `path`) ────────────
 
 #[test]
 fn run_add_writer_writes_host_and_repo_for_symbolic_forge_add() {
@@ -1615,7 +1615,7 @@ fn run_add_writer_writes_host_and_repo_for_symbolic_forge_add() {
     );
     assert!(
         !out.contains("path ="),
-        "ARCH-005: a symbolic forge add must NOT emit a forge `path =` key any more, got:\n{out}"
+        "a symbolic forge add must NOT emit a forge `path =` key, got:\n{out}"
     );
     assert!(
         !out.contains("git ="),
@@ -2533,7 +2533,7 @@ fn list_statuses_groups_by_target_and_names_source_and_artifact() {
     );
 }
 
-// ── mapped-leaf observability (T8) ─────────────────────────────
+// ── mapped-leaf observability ──────────────────────────────────
 
 /// Single file at `<target_dir>/<dest>` (no artifact dir) with size+mtime matched to disk so the mapped record reads Clean.
 fn deploy_mapped_file(target_dir: &Path, source: &str, dest: &str, content: &[u8]) -> ManifestFile {
@@ -2835,7 +2835,7 @@ fn resolution_from_char_rejects_unknown() {
     );
 }
 
-// `phora add --local` / `--symlink` (ALS-001): local-overlay path sources.
+// `phora add --local` / `--symlink`: local-overlay path sources.
 
 use crate::config::{DeployMode, Remote};
 
@@ -3729,7 +3729,7 @@ fn string_only_bind_then_unbind_is_byte_identical_to_today() {
     .text;
     assert!(
         bound.contains("sources = [\"dotfiles\"]"),
-        "a string-only bind must produce the same bare-string array as today, got:\n{bound}"
+        "a string-only bind must produce a bare-string array, got:\n{bound}"
     );
 
     let unbound = config_edit::unbind(&bound, "editor", &["dotfiles".to_owned()])
@@ -3867,7 +3867,7 @@ fn bind_bare_when_table_entry_exists_preserves_table_and_reports_unchanged() {
     );
 }
 
-// ── PBR-007: `add --to T` threads per-binding refinement ────
+// ── `add --to T` threads per-binding refinement ─────────────
 
 #[test]
 fn add_to_with_refinement_flags_writes_source_and_table_binding() {
@@ -4628,7 +4628,7 @@ fn source_names_opt(target: &crate::config::Target) -> Option<Vec<String>> {
     })
 }
 
-// ── CLI-002 / CLI-003: source + target namespace parsing ───────────
+// ── source + target namespace parsing ──────────────────────────────
 
 #[test]
 fn source_add_parses_into_source_namespace() {
@@ -4833,7 +4833,7 @@ fn target_show_requires_a_name() {
     );
 }
 
-// ── CLI-002: source rm + source show pure helpers ──────────────────
+// ── source rm + source show pure helpers ───────────────────────────
 
 #[test]
 fn source_rm_helper_scrubs_both_files_and_target_arrays() {
@@ -4993,7 +4993,7 @@ fn source_listing_uses_per_source_protocol_override_under_https_default() {
     );
 }
 
-// ── CLI-003: target list + target show pure helpers ────────────────
+// ── target list + target show pure helpers ─────────────────────────
 
 #[test]
 fn target_listing_derives_explicit_vs_all_resolution_mode() {
@@ -5105,7 +5105,7 @@ fn target_detail_unknown_name_errors() {
     );
 }
 
-// CLI-005: add/rm sugar — clap surface + atomic desugar (pure helper).
+// add/rm sugar — clap surface + atomic desugar (pure helper).
 
 #[test]
 fn add_parses_repeatable_to_targets() {
@@ -5808,7 +5808,7 @@ fn rebuild_over_merged_vars_agrees_with_deployed_vars_digest() {
     );
 }
 
-// ── PAR-001: --jobs / -j plumbing ──────────────────────────────
+// ── --jobs / -j plumbing ───────────────────────────────────────
 
 #[test]
 fn sync_jobs_long_flag_parses_to_value() {
@@ -5955,7 +5955,7 @@ fn format_where_renders_matches() {
     );
 }
 
-// CLIFF-TARGETRM-001: `target rm` refuses while artifacts are deployed.
+// `target rm` refuses while artifacts are deployed.
 
 const TARGET_HOME_BLOCK: &str =
     "\n[targets.home]\npath = \"./out\"\nlayout = \"flat\"\nsources = []\n";
@@ -6069,7 +6069,7 @@ fn target_rm_force_removes_block_despite_live_records() {
     result.expect("target rm --force must PROCEED with removal even with live records");
     assert!(
         !main_after.contains("[targets.home]"),
-        "target rm --force must delete the [targets.home] block (today's behavior), got:\n{main_after}"
+        "target rm --force must delete the [targets.home] block, got:\n{main_after}"
     );
 }
 

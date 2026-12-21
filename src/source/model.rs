@@ -155,8 +155,8 @@ impl std::fmt::Display for SourcePath {
     }
 }
 
-/// The kind of a discovered source entry. PR5 populates `Executable`/`Symlink` from
-/// real discovery; the pure `SourceInventory::from_paths` seed uses `File`.
+/// The kind of a discovered source entry. Real discovery populates `Executable`/`Symlink`;
+/// the pure `SourceInventory::from_paths` seed uses `File`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourceEntryKind {
     File,
@@ -172,8 +172,8 @@ pub struct SourceEntryMeta {
 }
 
 /// The pure discovered leaf set of a source snapshot: entries in a deterministic
-/// ascending path order, independent of discovery order. PR5 adds the store I/O that
-/// populates this from a real snapshot; the projection consumes it as a pure value.
+/// ascending path order, independent of discovery order. The store I/O populates this
+/// from a real snapshot; the projection consumes it as a pure value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceInventory {
     pub entries: Vec<SourceEntryMeta>,

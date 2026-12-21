@@ -1,4 +1,4 @@
-//! TDEP-TRUST-CLI-001: `phora trust` CLI surface (inspect-before-trust).
+//! `phora trust` CLI surface (inspect-before-trust).
 //!
 //! `phora trust <source>` lists each transitive hook with its commit-bound preimage and the PHORA
 //! env it receives plus a note that it inherits the FULL process env; it prompts per hook and
@@ -175,7 +175,7 @@ fn hold_project_lock(fixture: &Fixture) -> std::fs::File {
     file
 }
 
-// AC1: `phora trust <source> --list` surfaces preimage + PHORA_* env + full-env inheritance note.
+// `phora trust <source> --list` surfaces preimage + PHORA_* env + full-env inheritance note.
 
 #[test]
 fn trust_list_shows_preimage_env_and_full_env_inheritance_note() {
@@ -200,20 +200,20 @@ fn trust_list_shows_preimage_env_and_full_env_inheritance_note() {
     );
     assert!(
         shown.contains("blake3:"),
-        "AC1: --list must show each candidate hook's commit-bound preimage hash; got:\n{shown}"
+        "--list must show each candidate hook's commit-bound preimage hash; got:\n{shown}"
     );
     assert!(
         shown.contains("PHORA_TARGET"),
-        "AC1: --list must show the PHORA_* env the hook receives; got:\n{shown}"
+        "--list must show the PHORA_* env the hook receives; got:\n{shown}"
     );
     assert!(
         shown.to_lowercase().contains("full") && shown.to_lowercase().contains("environment")
             || shown.to_lowercase().contains("inherits"),
-        "AC1: --list must explicitly note the hook inherits the FULL process environment; got:\n{shown}"
+        "--list must explicitly note the hook inherits the FULL process environment; got:\n{shown}"
     );
 }
 
-// AC3: `--revoke` removes the addressed trusted_hooks entry.
+// `--revoke` removes the addressed trusted_hooks entry.
 
 #[test]
 fn trust_revoke_removes_the_trusted_hooks_entry() {
@@ -251,13 +251,13 @@ fn trust_revoke_removes_the_trusted_hooks_entry() {
     let after = std::fs::read_to_string(&lock_path).expect("revoke rewrote phora.lock");
     assert!(
         !after.contains("[[trusted_hooks]]"),
-        "AC3: --revoke must remove the addressed approval — no `[[trusted_hooks]]` entry may remain \
+        "--revoke must remove the addressed approval — no `[[trusted_hooks]]` entry may remain \
          (the preimage legitimately persists in `[[candidate_hooks]]`, the untrusted discovery \
          surface revoke must not touch); got:\n{after}"
     );
 }
 
-// AC4: discovery WITHOUT a prior `add`/`sync` — `phora trust` surfaces the hook via the shared fetch.
+// Discovery WITHOUT a prior `add`/`sync` — `phora trust` surfaces the hook via the shared fetch.
 
 #[test]
 fn trust_discovers_hooks_without_a_prior_add_or_sync() {
@@ -276,19 +276,19 @@ fn trust_discovers_hooks_without_a_prior_add_or_sync() {
 
     assert!(
         out.status.success(),
-        "AC4: `phora trust` must discover transitive hooks via the shared root-manifest fetch even \
+        "`phora trust` must discover transitive hooks via the shared root-manifest fetch even \
          with no prior add/sync; stderr: {stderr}"
     );
     assert!(
         shown.contains("on_change") || shown.contains("hook") || shown.contains("touch"),
-        "AC4: --list with no prior lock must still surface the dep's transitive hook (discovered \
+        "--list with no prior lock must still surface the dep's transitive hook (discovered \
          through the shared fetch, not a full sync); got:\n{shown}"
     );
 
     // A full sync would deploy the dep's offers under ~/.config; trust must not deploy.
     assert!(
         !fixture.home_path.join(".config").exists(),
-        "AC4: `phora trust` must use the lightweight shared fetch, NOT a full clone+sync — it must \
+        "`phora trust` must use the lightweight shared fetch, NOT a full clone+sync — it must \
          not have deployed the dep's artifacts to ~/.config"
     );
 }
@@ -306,18 +306,18 @@ fn sync_with_a_stripped_untrusted_hook_surfaces_the_trust_directive_without_brea
     );
     assert!(
         out.status.success(),
-        "AC6: a non-TTY sync must stay green (untrusted hooks are skipped, not fatal); got {:?}\n\
+        "a non-TTY sync must stay green (untrusted hooks are skipped, not fatal); got {:?}\n\
          stderr:\n{stderr}",
         out.status.code()
     );
     assert!(
         stderr.contains("phora trust") && stderr.contains("approve"),
-        "AC6: the sync must surface a `run `phora trust <name>` to approve N hook(s)` directive so \
+        "the sync must surface a `run `phora trust <name>` to approve N hook(s)` directive so \
          the stripped hook is never silent; got:\n{stderr}"
     );
     assert!(
         stderr.contains("incomplete"),
-        "AC6: the directive must warn the deployed artifacts may be incomplete (the hook that would \
+        "the directive must warn the deployed artifacts may be incomplete (the hook that would \
          post-process them was not run); got:\n{stderr}"
     );
 }
@@ -331,17 +331,17 @@ fn no_transitive_hooks_suppresses_the_trust_directive_and_the_nonzero_exit() {
 
     assert!(
         out.status.success(),
-        "AC6: --no-transitive-hooks must suppress the stripped-hook non-zero exit; \
+        "--no-transitive-hooks must suppress the stripped-hook non-zero exit; \
          got {:?}\nstderr:\n{stderr}",
         out.status.code()
     );
     assert!(
         !stderr.contains("phora trust"),
-        "AC6: --no-transitive-hooks must suppress the `phora trust` directive entirely; got:\n{stderr}"
+        "--no-transitive-hooks must suppress the `phora trust` directive entirely; got:\n{stderr}"
     );
 }
 
-// AC7: `phora trust` serializes under the project lock; a held lock blocks it (exit 75).
+// `phora trust` serializes under the project lock; a held lock blocks it (exit 75).
 
 #[test]
 fn trust_fails_fast_when_the_project_lock_is_held() {
@@ -365,17 +365,17 @@ fn trust_fails_fast_when_the_project_lock_is_held() {
     assert_eq!(
         out.status.code(),
         Some(75),
-        "AC7: `phora trust` must acquire the project lock before mutating trust state — under \
+        "`phora trust` must acquire the project lock before mutating trust state — under \
          contention it must fail fast with EX_TEMPFAIL (75); got {:?}\nstderr:\n{stderr}",
         out.status.code()
     );
     assert!(
         stderr.contains("another phora process is running for this project"),
-        "AC7: a contended trust must print the contended-lock message; got:\n{stderr}"
+        "a contended trust must print the contended-lock message; got:\n{stderr}"
     );
 }
 
-// C1/C5: cross-source isolation — revoking one source must not touch another's approvals,
+// Cross-source isolation — revoking one source must not touch another's approvals,
 // and --list must scope to the named source only.
 
 fn dep_with_named_hook(dep: &Path, leaf_mock: &str, sentinel_abs: &str, tag: &str) {
@@ -496,11 +496,11 @@ fn revoke_one_source_leaves_another_sources_approval_intact() {
     let trusted = trusted_hook_sources(&after);
     assert!(
         !trusted.contains(&"depA".to_owned()),
-        "C1/C5: revoking depA must drop depA's trusted_hooks approval; got:\n{after}"
+        "revoking depA must drop depA's trusted_hooks approval; got:\n{after}"
     );
     assert!(
         trusted.contains(&"depB".to_owned()),
-        "C1/C5: revoking depA must LEAVE depB's approval intact — a source-blind revoke wrongly \
+        "revoking depA must LEAVE depB's approval intact — a source-blind revoke wrongly \
          over-revokes every dep; got:\n{after}"
     );
 
@@ -508,11 +508,11 @@ fn revoke_one_source_leaves_another_sources_approval_intact() {
     let shown = String::from_utf8_lossy(&list.stdout);
     assert!(
         shown.contains("sentinel-aaa"),
-        "C1: --list depA must show depA's hook (its `aaa` target command); got:\n{shown}"
+        "--list depA must show depA's hook (its `aaa` target command); got:\n{shown}"
     );
     assert!(
         !shown.contains("sentinel-bbb"),
-        "C1: --list depA must show ONLY depA's hook, never depB's (`bbb`) — a source-blind list \
+        "--list depA must show ONLY depA's hook, never depB's (`bbb`) — a source-blind list \
          leaks every dep; got:\n{shown}"
     );
 }
@@ -533,7 +533,7 @@ fn trusted_hook_sources(lock_text: &str) -> Vec<String> {
     out
 }
 
-// C3 / R8: inspect-before-trust file diff between the last trusted commit and the candidate commit.
+// Inspect-before-trust file diff between the last trusted commit and the candidate commit.
 
 fn dep_path(fixture: &Fixture) -> PathBuf {
     fixture
@@ -632,7 +632,7 @@ fn trust_list_shows_file_paths_changed_since_the_last_trusted_commit() {
     );
     assert!(
         shown.contains("scripts/post.sh"),
-        "R8: --list must show the file-level path that changed in the dep between the last trusted \
+        "--list must show the file-level path that changed in the dep between the last trusted \
          commit and the current candidate commit, so the consumer can inspect the hook's tree \
          before re-trusting; got:\n{shown}"
     );
@@ -653,7 +653,7 @@ fn first_candidate_hook_id(lock_text: &str) -> Option<String> {
     None
 }
 
-// THI-002: first-trust composed-surface listing.
+// First-trust composed-surface listing.
 
 fn dep_composing_editor(dep: &Path, sentinel_abs: &str) {
     let manifest = format!(
@@ -727,12 +727,12 @@ fn trust_list_first_trust_shows_the_composed_file_surface_offline() {
     );
     assert!(
         !shown.contains("first trust — no prior trusted commit to diff"),
-        "THI-002: a first-trust candidate must NO LONGER print the bare no-prior-commit note — it \
+        "a first-trust candidate must not print the bare no-prior-commit note — it \
          must list the composed file surface instead; got:\n{shown}"
     );
     assert!(
         shown.contains("nvim/init.lua") && shown.contains("nvim/lua/opts.lua"),
-        "THI-002: first trust must list the dependency-repo-relative files this consumer composes \
+        "first trust must list the dependency-repo-relative files this consumer composes \
          from the dep at the candidate commit (the editor source's `nvim/init.lua` and \
          `nvim/lua/opts.lua`, with their directory so a deployed-surface or unrelated leaf match \
          cannot false-pass), resolved OFFLINE from the mirror after the source repos AND the \
@@ -742,7 +742,7 @@ fn trust_list_first_trust_shows_the_composed_file_surface_offline() {
         !shown
             .lines()
             .any(|l| l.trim() == "phora.toml" || l.trim_end().ends_with("/phora.toml")),
-        "THI-002 (AD-1 fidelity): the composed surface must honor the binding's include/exclude — \
+        "the composed surface must honor the binding's include/exclude — \
          the editor source declares `include = [\"nvim\"]`, so the leaf's root `phora.toml` (outside \
          `nvim/`, never composed, never deployed) must NOT appear as a composed-file entry; listing \
          the entire source subtree leaks it; got:\n{shown}"
@@ -815,17 +815,17 @@ fn trust_list_prior_trusted_still_shows_the_changed_diff_not_the_full_surface() 
     );
     assert!(
         shown.contains("changed since last trusted"),
-        "AC5: a candidate WITH a prior trusted commit must KEEP the existing file-diff rendering — \
-         THI-002 only replaces the first-trust branch; got:\n{shown}"
+        "a candidate WITH a prior trusted commit must KEEP the file-diff rendering — \
+         only the first-trust branch lists the composed surface; got:\n{shown}"
     );
     assert!(
         shown.contains("scripts/post.sh"),
-        "AC5: the prior-trusted diff must still name the file that changed between the trusted and \
+        "the prior-trusted diff must still name the file that changed between the trusted and \
          candidate commits; got:\n{shown}"
     );
     assert!(
         !shown.contains("stable/keep.txt"),
-        "AC5: the prior-trusted rendering is a DIFF (changed paths only), not the full composed \
+        "the prior-trusted rendering is a DIFF (changed paths only), not the full composed \
          surface — an unchanged tracked file must not appear; got:\n{shown}"
     );
 }
@@ -853,12 +853,12 @@ fn trust_list_first_trust_with_no_resolved_commit_degrades_to_a_sync_directive()
     );
     assert!(
         !shown.contains("first trust — no prior trusted commit to diff"),
-        "THI-002: the bare no-prior-commit note is replaced — an unresolved first-trust candidate \
-         must degrade to a clear sync directive, not the old string; got:\n{shown}"
+        "an unresolved first-trust candidate must degrade to a clear sync directive, not the \
+         bare no-prior-commit note; got:\n{shown}"
     );
     assert!(
         shown.contains("phora sync"),
-        "THI-002 degradation: a first-trust candidate whose commit is unresolved/absent from the \
+        "a first-trust candidate whose commit is unresolved/absent from the \
          mirror must fall back to a `run `phora sync`` directive — never a panic, never a silent \
          blank; got:\n{shown}"
     );
@@ -892,7 +892,7 @@ fn first_candidate_field(lock_text: &str, field: &str) -> Option<String> {
     None
 }
 
-// HIGH/MEDIUM (gemini): nested (transitive-of-transitive) diff resolves the dep url by dep_instance.
+// Nested (transitive-of-transitive) diff resolves the dep url by dep_instance.
 
 fn nested_dep_with_hook(
     dep_d: &Path,
@@ -1020,16 +1020,16 @@ fn trust_list_shows_changed_paths_for_a_nested_dep_of_dep_hook() {
     assert!(
         !shown.contains("diff unavailable"),
         "the nested dep's commits live in ITS mirror (resolved via dep_instance), so the diff must \
-         NOT degrade to `diff unavailable` after a sync — that is the depth-1-only URL bug; got:\n{shown}"
+         NOT degrade to `diff unavailable` after a sync — the dep url lookup must reach past depth 1; got:\n{shown}"
     );
     assert!(
         shown.contains("scripts/post.sh"),
-        "R8 (nested): --list must show the file-level path that changed in the NESTED dep-of-dep \
+        "nested: --list must show the file-level path that changed in the NESTED dep-of-dep \
          between the last trusted commit and the current candidate commit; got:\n{shown}"
     );
 }
 
-// MEDIUM (opus L2): cross-dep key-collision — depA's diff must never render depB's changed path.
+// Cross-dep key collision — depA's diff must never render depB's changed path.
 
 fn colliding_nested_leaf(dep_e: &Path, inner_mock: &str, sentinel_abs: &str) {
     let e_manifest = format!(
@@ -1212,7 +1212,7 @@ fn trust_list_for_one_dep_does_not_render_another_deps_changed_path() {
     );
 }
 
-// THI-002 regression (gpt-5.5): a `#`-containing dep target name must not truncate the hook_id parse.
+// A `#`-containing dep target name must not truncate the hook_id parse.
 
 fn consumer_with_hash_named_composed_target() -> (Fixture, PathBuf) {
     let leaf = TempDir::new().expect("leaf repo");
@@ -1280,24 +1280,24 @@ fn trust_list_first_trust_lists_composed_surface_for_a_hash_named_dep_target() {
     );
     assert!(
         !shown.contains("composed surface unavailable"),
-        "THI-002 regression: the candidate's composed target name is `...#edit#or`, so parsing the \
+        "the candidate's composed target name is `...#edit#or`, so parsing the \
          hook_id with `split('#').next()` truncates at the FIRST `#` and loses the mapping — the \
          listing must NOT degrade to `composed surface unavailable` when the surface resolves; got:\n{shown}"
     );
     assert!(
         !shown.contains("first trust — no prior trusted commit to diff"),
-        "THI-002: a first-trust candidate must list the composed surface, never the bare \
+        "a first-trust candidate must list the composed surface, never the bare \
          no-prior-commit note; got:\n{shown}"
     );
     assert!(
         shown.lines().any(|l| l.trim() == "editor/init.lua"),
-        "THI-002 regression: the composed surface for the `#`-named target must list the dep's \
+        "the composed surface for the `#`-named target must list the dep's \
          composed file `editor/init.lua` (matched as a standalone composed-file entry line so a \
          substring elsewhere cannot false-pass); got:\n{shown}"
     );
 }
 
-// THI-005: real-CLI `phora trust <source> --show <path>` against the actual binary, end-to-end.
+// Real-CLI `phora trust <source> --show <path>` against the actual binary, end-to-end.
 
 fn leaf_path(fixture: &Fixture) -> PathBuf {
     fixture
@@ -1328,16 +1328,16 @@ fn trust_show_prints_a_tracked_files_contents_and_exits_zero() {
 
     assert!(
         out.status.success(),
-        "AC2: `phora trust --show <tracked file>` must exit zero; stderr:\n{stderr}"
+        "`phora trust --show <tracked file>` must exit zero; stderr:\n{stderr}"
     );
     assert!(
         stdout.contains("-- init"),
-        "AC2: --show on a UTF-8 file must print the file's CONTENTS (the leaf's `nvim/init.lua` body \
+        "--show on a UTF-8 file must print the file's CONTENTS (the leaf's `nvim/init.lua` body \
          `-- init`), not a path or a directory listing; got stdout:\n{stdout}"
     );
     assert!(
         !stdout.contains("-- opts"),
-        "AC2: --show on a single file must print only THAT file — never a sibling's body; got:\n{stdout}"
+        "--show on a single file must print only THAT file — never a sibling's body; got:\n{stdout}"
     );
 }
 
@@ -1352,20 +1352,20 @@ fn trust_show_lists_a_directorys_direct_entries_without_recursing() {
 
     assert!(
         out.status.success(),
-        "AC3: `phora trust --show <dir>` must exit zero; stderr:\n{stderr}"
+        "`phora trust --show <dir>` must exit zero; stderr:\n{stderr}"
     );
     assert!(
         stdout.lines().any(|l| l.trim() == "init.lua"),
-        "AC3: --show on a directory must list its direct file entry `init.lua` ls-style; got:\n{stdout}"
+        "--show on a directory must list its direct file entry `init.lua` ls-style; got:\n{stdout}"
     );
     assert!(
         stdout.lines().any(|l| l.trim() == "lua/"),
-        "AC3: --show on a directory must list a subdirectory as a dir entry (`lua/`, slash-suffixed), \
+        "--show on a directory must list a subdirectory as a dir entry (`lua/`, slash-suffixed), \
          not flatten into it; got:\n{stdout}"
     );
     assert!(
         !stdout.contains("opts.lua"),
-        "AC3: the directory listing must NOT recurse — the nested `lua/opts.lua` must stay behind the \
+        "the directory listing must NOT recurse — the nested `lua/opts.lua` must stay behind the \
          `lua/` entry, never appear flattened at the top level; got:\n{stdout}"
     );
 }
@@ -1381,15 +1381,15 @@ fn trust_show_errors_clearly_for_an_absent_path() {
 
     assert!(
         !out.status.success(),
-        "AC4: --show on a path absent at the candidate commit must error (non-zero exit); got success"
+        "--show on a path absent at the candidate commit must error (non-zero exit); got success"
     );
     assert!(
         stderr.contains("no/such/path") && stderr.to_lowercase().contains("absent"),
-        "AC4: the error must NAME the missing path and say it is absent/not-found; got stderr:\n{stderr}"
+        "the error must NAME the missing path and say it is absent/not-found; got stderr:\n{stderr}"
     );
     assert!(
         stdout.trim().is_empty(),
-        "AC4: an absent path must print NO file contents to stdout; got:\n{stdout}"
+        "an absent path must print NO file contents to stdout; got:\n{stdout}"
     );
 }
 
@@ -1409,15 +1409,15 @@ fn trust_show_refuses_binary_content_instead_of_dumping_raw_bytes() {
 
     assert!(
         !out.status.success(),
-        "AC5: --show on a binary (non-UTF-8) file must refuse with a non-zero exit; got success"
+        "--show on a binary (non-UTF-8) file must refuse with a non-zero exit; got success"
     );
     assert!(
         stderr.to_lowercase().contains("binary") || stderr.to_lowercase().contains("utf-8"),
-        "AC5: the refusal must name the non-UTF-8/binary reason; got stderr:\n{stderr}"
+        "the refusal must name the non-UTF-8/binary reason; got stderr:\n{stderr}"
     );
     assert!(
         !out.stdout.iter().any(|&b| b == 0xff || b == 0x00),
-        "AC5: --show must NOT dump the raw bytes of a binary file — the `\\x00`/`\\xff` payload bytes \
+        "--show must NOT dump the raw bytes of a binary file — the `\\x00`/`\\xff` payload bytes \
          must never reach stdout; got stdout bytes: {:?}",
         out.stdout
     );
@@ -1433,15 +1433,15 @@ fn trust_show_without_a_source_errors_naming_the_missing_source() {
 
     assert!(
         !out.status.success(),
-        "AC6: `phora trust --show <path>` with NO source must error (non-zero exit); got success"
+        "`phora trust --show <path>` with NO source must error (non-zero exit); got success"
     );
     assert!(
         stderr.contains("source"),
-        "AC6: the error must name the missing source (as `--revoke` does); got stderr:\n{stderr}"
+        "the error must name the missing source (as `--revoke` does); got stderr:\n{stderr}"
     );
     assert!(
         !stdout.contains("-- init"),
-        "AC6: a missing source must short-circuit BEFORE any file read — no contents on stdout; got:\n{stdout}"
+        "a missing source must short-circuit BEFORE any file read — no contents on stdout; got:\n{stdout}"
     );
 }
 
@@ -1462,12 +1462,12 @@ fn trust_show_reads_a_file_offline_from_the_mirror_after_the_source_repos_are_de
 
     assert!(
         out.status.success(),
-        "AC7: --show must read the pinned commit OFFLINE from the cache mirror — it must not fetch; \
+        "--show must read the pinned commit OFFLINE from the cache mirror — it must not fetch; \
          stderr:\n{stderr}"
     );
     assert!(
         stdout.contains("-- init"),
-        "AC7: with the source repos AND the deployed ~/.config surface deleted, --show must still \
+        "with the source repos AND the deployed ~/.config surface deleted, --show must still \
          print the file's contents resolved from the mirror; got:\n{stdout}"
     );
 }

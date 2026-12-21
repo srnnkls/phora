@@ -1,12 +1,11 @@
-//! T004 CLI snapshot baselines (INV-4/INV-9): byte-exact stdout/stderr/exit-code
-//! fixtures pinning the command surface of the `phora` binary on unmoved `main`, so
-//! every rendered line and exit code stays identical through the source → projection →
-//! sync refactor. These are the unmoved-main oracle the PR9/PR11 diffs and the lock /
-//! frozen / advisory work (T021/T026/T028) measure against.
+//! CLI snapshot baselines (INV-4/INV-9): byte-exact stdout/stderr/exit-code fixtures
+//! pinning the command surface of the `phora` binary, so every rendered line and exit
+//! code stays identical across releases. Regenerate with `PHORA_UPDATE_GOLDEN=1`, outside
+//! CI, while `src/`, `Cargo.toml` and `Cargo.lock` match `BASELINE_COMMIT`.
 //!
 //! Per-run-varying tokens — the fixture's temp roots and its path-hash project-id — are
 //! each scrubbed by their own literal value; content-addressed digests and commits stay
-//! byte-identical. Serialized under `tests/compat/cli/`, distinct from the T002/T003/T004
+//! byte-identical. Serialized under `tests/compat/cli/`, distinct from the
 //! `serialized`/`staging`/`recovery` matrices so no baseline race on a shared write.
 
 #![cfg(unix)]
@@ -45,7 +44,7 @@ printf '__PHORA_PTY_CHILD_STATUS__=%s\n' "$phora_status"
 exit "$phora_status"
 "#;
 
-// ─── golden-fixture harness (reused verbatim from the T003 staging matrix) ──────
+// ─── golden-fixture harness (shared with the staging matrix) ────────────────────
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compat/cli")
@@ -145,18 +144,18 @@ fn regenerate_golden(path: &Path, actual: &str) {
     match production_matches_baseline() {
         Some(true) => {}
         Some(false) => panic!(
-            "refusing to regenerate T004 CLI baselines: production (src/, Cargo.toml, Cargo.lock) \
+            "refusing to regenerate CLI baselines: production (src/, Cargo.toml, Cargo.lock) \
              has diverged from the pinned baseline {BASELINE_COMMIT}, so a capture would freeze \
-             post-refactor behavior instead of the baseline it must diff against."
+             changed behavior instead of the baseline it must diff against."
         ),
         None => panic!(
-            "refusing to regenerate T004 CLI baselines: `git diff` against {BASELINE_COMMIT} did \
-             not run (git unavailable or not a repo); baselines must reflect unmoved production."
+            "refusing to regenerate CLI baselines: `git diff` against {BASELINE_COMMIT} did \
+             not run (git unavailable or not a repo); baselines must reflect pinned production."
         ),
     }
     if let Some(reason) = tracked_worktree_is_dirty() {
         panic!(
-            "refusing to regenerate T004 CLI baselines: the production pathspec (src/, Cargo.toml, \
+            "refusing to regenerate CLI baselines: the production pathspec (src/, Cargo.toml, \
              Cargo.lock) is not clean or git could not verify it, so the capture would not reflect \
              pinned production. Commit or stash production changes first (untracked fixtures and \
              edited test harnesses elsewhere are fine). Details: {reason}"
@@ -190,7 +189,7 @@ fn assert_golden(name: &str, actual: &str) {
     }
     assert!(
         path.exists(),
-        "golden fixture missing: {} (regenerate the T004 CLI baseline with PHORA_UPDATE_GOLDEN=1)",
+        "golden fixture missing: {} (regenerate the CLI baseline with PHORA_UPDATE_GOLDEN=1)",
         path.display()
     );
     let expected = std::fs::read_to_string(&path).expect("read golden fixture");
@@ -250,7 +249,7 @@ fn normalize_scrubs_only_fixture_roots_and_preserves_unrelated_hex() {
     );
 }
 
-// ─── subprocess fixture (reused from the T002 serialized matrix) ────────────────
+// ─── subprocess fixture (shared with the serialized matrix) ─────────────────────
 
 struct Fixture {
     _home: TempDir,

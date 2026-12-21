@@ -723,7 +723,7 @@ mod tests {
         );
         assert!(
             matches!(&take[1], TakeEntry::Leaf(s) if s == "skills/**"),
-            "a glob string is captured raw as a leaf entry; classification is SMR-021, not here; got: {:?}",
+            "a glob string is captured raw as a leaf entry; classification happens later, not here; got: {:?}",
             take[1]
         );
         match &take[2] {

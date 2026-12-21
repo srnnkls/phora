@@ -182,7 +182,7 @@ mod offer_compiler_tests {
         assert!(
             full.admits_published("editor"),
             "a full offer still admits `editor`, so a recorded `editor` the source dropped is a \
-             genuine source narrowing (D9), not a config narrowing"
+             genuine source narrowing, not a config narrowing"
         );
 
         let narrowed = compile(&["docs/**"], &[]);
@@ -293,7 +293,7 @@ mod offer_compiler_tests {
         );
     }
 
-    // ---- 3. dotfiles MATCH with no opt-in (D4 / RQ-3) ----
+    // ---- 3. dotfiles MATCH with no opt-in ----------------
 
     #[test]
     fn star_include_matches_a_dotfile_with_no_opt_in() {
@@ -315,7 +315,7 @@ mod offer_compiler_tests {
         );
     }
 
-    // ---- 5. implicit-full offer (empty include) = everything except VCS metadata (M5) ----
+    // ---- 5. implicit-full offer (empty include) = everything except VCS metadata ---------
 
     #[test]
     fn implicit_full_offer_selects_everything_except_vcs_metadata() {
@@ -348,7 +348,7 @@ mod offer_compiler_tests {
         assert_selects(&sel, &[".git/config", "README.md"], &[".git/config"]);
     }
 
-    // ---- 6. root re-anchors AND publishes a root-relative namespace (D20) ----
+    // ---- 6. root re-anchors AND publishes a root-relative namespace ----------
 
     #[test]
     fn root_re_anchors_matching_and_publishes_root_relative_names() {
@@ -370,7 +370,7 @@ mod offer_compiler_tests {
         );
     }
 
-    // ---- 7. path-identity: full relative path is the unit, basenames may collide (D18) ----
+    // ---- 7. path-identity: full relative path is the unit, basenames may collide ----------
 
     #[test]
     fn leaves_sharing_a_basename_are_distinct_and_both_selectable() {
@@ -426,7 +426,7 @@ mod offer_compiler_tests {
         );
     }
 
-    // ---- fix 2: bare no-slash name also matches a directory's contents (D4) ----
+    // ---- fix 2: bare no-slash name also matches a directory's contents ---------
 
     #[test]
     fn bare_name_matches_a_directory_and_its_contents_at_any_depth() {

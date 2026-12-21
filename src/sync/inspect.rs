@@ -1167,7 +1167,7 @@ mod tests {
         );
     }
 
-    // ── linked artifacts (DLD-005) ─────────────────────────────────
+    // ── linked artifacts ───────────────────────────────────────────
 
     /// A linked record: no manifest files, sentinel commit/digest, `linked = true`.
     fn linked_record() -> ArtifactRecord {
@@ -1421,7 +1421,7 @@ mod tests {
         );
     }
 
-    /// Partial-drift rule (DGI-D4): one real edit collapses the artifact to Modified and the
+    /// Partial-drift rule: one real edit collapses the artifact to Modified and the
     /// touched sibling's revalidation is discarded, never half-persisted.
     #[test]
     fn modified_no_refresh_when_one_file_edited_and_sibling_only_touched() {
@@ -1463,7 +1463,7 @@ mod tests {
         assert_eq!(
             after, record,
             "a Modified artifact must never half-persist a refreshed stat for its touched-but-\
-             identical sibling: the stored record stays byte-for-byte unchanged (DGI-D4)"
+             identical sibling: the stored record stays byte-for-byte unchanged"
         );
     }
 
@@ -1599,7 +1599,7 @@ mod tests {
         );
     }
 
-    /// Fail-closed (DGI-D5): an unreadable stat-divergent file reads Modified, never Clean.
+    /// Fail-closed: an unreadable stat-divergent file reads Modified, never Clean.
     #[cfg(unix)]
     #[test]
     fn modified_when_stat_divergent_file_is_unreadable() {
@@ -1632,7 +1632,7 @@ mod tests {
         );
     }
 
-    /// Collapsed/linked fallback (DGI-D6): empty `files[]` takes the stat-only short path.
+    /// Collapsed/linked fallback: empty `files[]` takes the stat-only short path.
     #[test]
     fn empty_files_record_reads_clean_without_escalation() {
         let (_state_dir, reg) = registry();
@@ -1649,7 +1649,7 @@ mod tests {
         );
     }
 
-    /// Collapsed/linked fallback (DGI-D6): a `linked = true` record short-circuits to Linked
+    /// Collapsed/linked fallback: a `linked = true` record short-circuits to Linked
     /// before any per-file escalation, even with on-disk content that would otherwise be hashed.
     #[test]
     fn linked_record_short_circuits_before_escalation() {
@@ -1779,7 +1779,7 @@ mod tests {
         );
     }
 
-    // ── per-artifact vars digest (TPH-010) ─────────────────────────
+    // ── per-artifact vars digest ───────────────────────────────────
 
     /// A clean deployment whose record carries `vars_digest`; on-disk files match
     /// the record so only the vars-digest comparison can move the state.
@@ -1871,7 +1871,7 @@ mod tests {
             matches!(st, ArtifactState::Clean),
             "a feature-free artifact (rendered no template, so vars_digest is None) must be \
              unaffected by a vars change: it stays Clean even when an expected vars_digest is \
-             supplied (INV-8), got {st:?}"
+             supplied, got {st:?}"
         );
     }
 }

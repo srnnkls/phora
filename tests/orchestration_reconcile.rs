@@ -93,7 +93,7 @@ fn aliased_binding_correlates_by_identity_key_not_underlying_source() {
 
     let set = reconcile(&proj, &state, &policy(false, false)).unwrap_or_else(|e| {
         panic!(
-            "R1: the observation keyed to the binding IDENTITY `alias` must correlate to the \
+            "the observation keyed to the binding IDENTITY `alias` must correlate to the \
              desired artifact re-derived from TargetProjection.bindings — a desired side that \
              keys on the underlying source `upstream-dotfiles` (or on the empty top-level \
              TargetProjection.artifacts) sees no observation and errors spuriously: {e:?}"
@@ -107,7 +107,7 @@ fn aliased_binding_correlates_by_identity_key_not_underlying_source() {
             source: "alias".to_owned(),
             artifact: "snippets".to_owned(),
         }],
-        "R1: a Missing observation under an aliased, non-flat binding must reconcile to exactly \
+        "a Missing observation under an aliased, non-flat binding must reconcile to exactly \
          one Deploy keyed by (target, binding.identity, published_key) = (vscode, alias, \
          snippets) — the underlying source name `upstream-dotfiles` and the layout-derived \
          destination `alias/snippets` are OUT of the correlation key"
@@ -128,7 +128,7 @@ fn aliased_binding_under_by_source_layout_is_not_a_spurious_orphan() {
         entry("genuinely-gone", "old", managed(ManagedCondition::Clean)),
     ]);
 
-    let set = reconcile(&proj, &state, &policy(false, true)).expect("R1: aliased clean is settled");
+    let set = reconcile(&proj, &state, &policy(false, true)).expect("aliased clean is settled");
 
     let alias_removed = set.changes.iter().any(|c| {
         matches!(c, SyncChange::Remove { source, artifact, .. }
@@ -136,7 +136,7 @@ fn aliased_binding_under_by_source_layout_is_not_a_spurious_orphan() {
     });
     assert!(
         !alias_removed,
-        "R1: the aliased binding's observation (keyed by identity `alias`) is DESIRED and must \
+        "the aliased binding's observation (keyed by identity `alias`) is DESIRED and must \
          stay matched — pruning must never misclassify it as an orphan. A desired side that \
          cannot correlate the identity key leaves `alias/snippets` unmatched and prunes it. \
          got {:?}",
@@ -149,7 +149,7 @@ fn aliased_binding_under_by_source_layout_is_not_a_spurious_orphan() {
             artifact: "old".to_owned(),
             reason: RemovalReason::Pruned,
         }),
-        "R1: the genuinely-undesired managed observation is the only orphan and must be pruned. \
+        "the genuinely-undesired managed observation is the only orphan and must be pruned. \
          got {:?}",
         set.changes
     );
@@ -167,7 +167,7 @@ fn orphan_managed_modified_under_prune_is_a_removal_conflict_unless_forced() {
         }),
     )]);
 
-    let set = reconcile(&proj, &state, &policy(false, true)).expect("R2: orphan reconcile");
+    let set = reconcile(&proj, &state, &policy(false, true)).expect("orphan reconcile");
     assert_eq!(
         set.changes,
         vec![SyncChange::RemoveConflict {
@@ -177,10 +177,10 @@ fn orphan_managed_modified_under_prune_is_a_removal_conflict_unless_forced() {
             change: LocalChange::Modified { changed },
             reason: RemovalReason::Pruned,
         }],
-        "R2: a locally modified orphan under prune waits on a conflict decision"
+        "a locally modified orphan under prune waits on a conflict decision"
     );
 
-    let forced = reconcile(&proj, &state, &policy(true, true)).expect("R2: forced reconcile");
+    let forced = reconcile(&proj, &state, &policy(true, true)).expect("forced reconcile");
     assert_eq!(
         forced.changes,
         vec![SyncChange::Remove {
@@ -189,6 +189,6 @@ fn orphan_managed_modified_under_prune_is_a_removal_conflict_unless_forced() {
             artifact: "leftover".to_owned(),
             reason: RemovalReason::Pruned,
         }],
-        "R2: --force removes a modified orphan without asking"
+        "--force removes a modified orphan without asking"
     );
 }

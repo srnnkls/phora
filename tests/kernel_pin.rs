@@ -1,4 +1,4 @@
-//! RED pins for the ARCH-001 kernel value objects (`Digest`, `RelPath`, `Commit`).
+//! Pins the kernel value objects (`Digest`, `RelPath`, `Commit`).
 
 use std::path::Path;
 use std::str::FromStr;
@@ -46,7 +46,7 @@ fn digest_parses_blake3_into_thirty_two_bytes() {
     );
 }
 
-// ---- Digest: Display round-trips both old types' string forms ----
+// ---- Digest: Display round-trips both algorithms' string forms ----
 
 #[test]
 fn digest_display_round_trips_sha256() {
@@ -163,7 +163,7 @@ fn commit_accepts_uppercase_and_canonicalizes_to_lowercase() {
     );
 }
 
-// ---- RelPath: normalized at construction, parity with current behavior ----
+// ---- RelPath: normalized at construction ----
 
 #[test]
 fn relpath_strips_leading_dot_segment() {

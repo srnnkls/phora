@@ -320,7 +320,7 @@ fn effective_layout(target: &Target) -> LayoutConfig {
     target.layout()
 }
 
-// ES-001: a target with no `sources` key receives NOTHING (implicit-all removed).
+// A target with no `sources` key receives NOTHING; there is no implicit all.
 
 #[test]
 fn resolve_sources_absent_key_receives_nothing() {
@@ -352,7 +352,7 @@ fn resolve_sources_explicit_list_is_verbatim() {
     );
 }
 
-// PAM-001: config parses from phora.toml
+// Config parses from phora.toml
 
 #[test]
 fn parses_version_and_all_sections_from_example() {
@@ -447,7 +447,7 @@ auth = { type = "token", env = "GITHUB_TOKEN" }
     }
 }
 
-// PAM-002: refspec priority and export policy defaults
+// Refspec priority and export policy defaults
 
 #[test]
 fn refspec_defaults_to_remote_default_branch() {
@@ -482,7 +482,7 @@ fn export_policy_uses_spec_defaults() {
     assert!(policy.preserve_executable);
 }
 
-// PAM-003: layout path computation
+// Layout path computation
 
 #[test]
 fn flat_layout_places_artifact_at_root() {
@@ -533,7 +533,7 @@ struct LayoutWrapper {
     layout: LayoutConfig,
 }
 
-// PAM-004: effective-config merge
+// Effective-config merge
 
 #[test]
 fn merge_replaces_base_scalar_with_local() {
@@ -619,9 +619,8 @@ include = []
     );
 }
 
-// HOOK-PREDEPLOY-001: `Target::merged_with` replaces the hooks table wholesale, so a local
-// overlay that sets ANY hook drops the base `pre_deploy_on_fail`, reverting it to the default
-// abort. Today these configs do not even parse (the `pre_deploy*` keys are unknown fields).
+// `Target::merged_with` replaces the hooks table wholesale, so a local overlay that sets ANY
+// hook drops the base `pre_deploy_on_fail`, reverting it to the default abort.
 
 #[test]
 fn local_hook_overlay_drops_base_pre_deploy_on_fail_reverting_to_abort() {
@@ -669,12 +668,12 @@ pre_deploy = "local-cmd"
 
     assert_eq!(
         *merged_hooks, expected_default,
-        "HOOK-PREDEPLOY-001: the local overlay replaces the hooks table wholesale, so the base \
+        "the local overlay replaces the hooks table wholesale, so the base \
          `pre_deploy_on_fail = skip` is dropped and the merged value reverts to the default abort"
     );
     assert_ne!(
         *merged_hooks, with_skip,
-        "HOOK-PREDEPLOY-001: the base `skip` must NOT survive the wholesale-replace merge — if it \
+        "the base `skip` must NOT survive the wholesale-replace merge — if it \
          leaked through, the merged hooks would equal the explicit-skip table"
     );
 }
@@ -939,7 +938,7 @@ auth = { type = "token", env = "GITHUB_TOKEN_WORK" }
     }
 }
 
-// PAM-005: validation
+// Validation
 
 #[test]
 fn unknown_auth_key_is_rejected() {
@@ -1110,7 +1109,7 @@ layout = { type = "prefixed", seperator = "/" }
     }
 }
 
-// DLD-001: deploy mode field, merge, digest exclusion
+// Deploy mode field, merge, digest exclusion
 
 fn deploy_of(cfg: &Config, source: &str) -> Option<DeployMode> {
     cfg.sources.get(source).expect("source present").deploy
@@ -1281,7 +1280,7 @@ fn valid_config_parses_ok() {
     );
 }
 
-// HAS-001: host-aliased sources — host/path/protocol + Host.remote string-or-table
+// Host-aliased sources — host/path/protocol + Host.remote string-or-table
 
 #[test]
 fn host_remote_parses_as_single_string_template() {
@@ -1835,7 +1834,7 @@ fn shipped_example_toml_parses_and_validates() {
     );
 }
 
-// HTP-007: the shipped example must demonstrate a url source with an integrity digest
+// The shipped example must demonstrate a url source with an integrity digest
 
 #[test]
 fn shipped_example_toml_includes_a_url_source() {
@@ -1866,8 +1865,8 @@ fn shipped_example_toml_includes_a_url_source() {
     );
 }
 
-// PBR-008: the shipped example must teach per-binding refinement — aliasing via the
-// `source` key (survives) plus subsetting/renaming via `take` (the new selection model)
+// The shipped example must teach per-binding refinement — aliasing via the
+// `source` key plus subsetting/renaming via `take`
 
 #[test]
 fn shipped_example_toml_demonstrates_a_refined_binding_alias() {
@@ -1924,7 +1923,7 @@ fn shipped_example_toml_demonstrates_a_refined_binding_alias() {
     );
 }
 
-// PTV-007: the shipped example must demonstrate per-target versioning
+// The shipped example must demonstrate per-target versioning
 
 #[test]
 fn example_toml_demonstrates_per_target_versioning() {
@@ -1956,7 +1955,7 @@ fn example_toml_demonstrates_per_target_versioning() {
     );
 }
 
-// HAS-002: resolved_remote + single built-in forge registry
+// resolved_remote + single built-in forge registry
 
 fn hosts_of(toml: &str) -> BTreeMap<String, Host> {
     Config::parse(toml).expect("hosts toml parses").hosts
@@ -2199,7 +2198,7 @@ path = "srnnkls/tropos"
         Error::Config(msg) => assert!(
             msg.contains("ghost") && msg.contains("tropos"),
             "the unknown-host error must name BOTH the offending source and the host, \
-                 consistent with HAS-001's validate() wording \
+                 consistent with validate()'s wording \
                  (`source `tropos` references unknown host `ghost``), got: {msg}"
         ),
         other => panic!("expected Error::Config, got {other:?}"),
@@ -2605,7 +2604,7 @@ fn unified_digest_accepts_both_algos_with_strict_hex() {
     );
 }
 
-// HTP-005 A: Source::mode() and Refspec::None
+// Source::mode() and Refspec::None
 
 fn config_source(name: &str, body: &str) -> ParsedSource {
     let toml = format!("version = 1\n\n[sources.{name}]\n{body}");
@@ -2698,7 +2697,7 @@ fn refspec_still_branch_tag_rev_for_git_source() {
     );
 }
 
-// ARCH-005: typed source-kind keys — `path` = LOCAL, forge key renamed to `repo`
+// Typed source-kind keys — `path` = LOCAL, forge key renamed to `repo`
 
 fn parse_kind_source(name: &str, body: &str) -> Result<Source> {
     let toml = format!("version = 1\n\n[sources.{name}]\n{body}");
@@ -3165,7 +3164,7 @@ fn merge_local_unset_auto_target_keeps_base() {
     );
 }
 
-// ARCH-015: source-key migration warnings (retrofit of ARCH-005 acceptance).
+// Source-key migration warnings.
 mod migration_warnings {
 
     use tempfile::TempDir;
@@ -3540,7 +3539,7 @@ mod per_binding_refinement {
     }
 
     #[test]
-    fn r9_golden_bare_string_config_resolves_to_source_identity_and_inherited_fields() {
+    fn golden_bare_string_config_resolves_to_source_identity_and_inherited_fields() {
         use crate::sync::state::StateStore as _;
         let toml = "version = 1\n\n\
             [sources.dotfiles]\ngit = \"https://github.com/me/dotfiles.git\"\n\
@@ -3590,9 +3589,8 @@ mod per_binding_refinement {
             "a source with no include/exclude resolves to empty slices for a bare binding"
         );
 
-        // PBR-004 byte-identity: a bare binding (identity == source) must persist its
-        // record at …/artifacts/<source>/<artifact>.toml with `source` == the source,
-        // unchanged from the pre-PBR layout.
+        // Byte identity: a bare binding (identity == source) must persist its
+        // record at …/artifacts/<source>/<artifact>.toml with `source` == the source.
         let state = tempfile::TempDir::new().expect("state root");
         let reg = crate::sync::state::FileStateStore::open(state.path().to_path_buf())
             .expect("open registry over tempdir");
@@ -3635,8 +3633,8 @@ mod per_binding_refinement {
             .join("editor.toml");
         assert!(
             expected.is_file(),
-            "a bare binding must persist at …/artifacts/<source>/<artifact>.toml \
-             byte-identical to the pre-PBR layout, expected {}",
+            "a bare binding must persist at …/artifacts/<source>/<artifact>.toml, \
+             expected {}",
             expected.display()
         );
         assert_eq!(
@@ -3833,7 +3831,7 @@ mod per_binding_refinement {
         );
     }
 
-    // PTV-001: per-target version — binding ref overrides source ref, bare inherits.
+    // Per-target version — binding ref overrides source ref, bare inherits.
 
     use crate::config::Refspec;
 
@@ -3885,7 +3883,7 @@ mod per_binding_refinement {
 
     #[test]
     fn resolve_binding_ref_precedence_is_rev_over_tag_over_branch() {
-        // Built directly, not via Config::parse: PTV-002 makes >1 binding ref a validation error.
+        // Built directly, not via Config::parse: validation rejects >1 binding ref.
         let toml = "version = 1\n\n\
             [sources.fzf]\ngit = \"https://github.com/junegunn/fzf.git\"\nbranch = \"main\"\n";
         let all = sources(toml);
@@ -3930,7 +3928,7 @@ mod per_binding_refinement {
 
     #[test]
     fn resolve_binding_ref_precedence_is_tag_over_branch_when_rev_absent() {
-        // Built directly, not via Config::parse: PTV-002 makes >1 binding ref a validation error.
+        // Built directly, not via Config::parse: validation rejects >1 binding ref.
         let toml = "version = 1\n\n\
             [sources.fzf]\ngit = \"https://github.com/junegunn/fzf.git\"\nbranch = \"main\"\n";
         let all = sources(toml);
@@ -4013,7 +4011,7 @@ mod per_binding_refinement {
         }
     }
 
-    // PTV-002: binding-level ref validation.
+    // Binding-level ref validation.
 
     #[test]
     fn validate_rejects_binding_tag_on_url_backed_source() {
@@ -4198,12 +4196,12 @@ mod per_binding_refinement {
         cfg.validate().expect(
             "two bindings of `fzf` at different tags under DISTINCT keyed identities \
              (`stable`, `canary`) are two valid slices into one target and must not be rejected \
-             by PTV-002's checks",
+             by the binding-ref checks",
         );
     }
 }
 
-// TPH-001: hook config schema — [targets.X.hooks] on_change + global [hooks] post_sync
+// Hook config schema — [targets.X.hooks] on_change + global [hooks] post_sync
 
 fn on_change_of<'a>(cfg: &'a Config, target: &str) -> &'a [HookCommand] {
     target_of(cfg, target)
@@ -4679,7 +4677,7 @@ git = "https://example.com/x.git"
 on_change = "evil"
 "#;
     let err = Config::parse(toml).expect_err(
-        "INV-1: hook fields exist only on consumer config types — a `hooks` key on a \
+        "hook fields exist only on consumer config types — a `hooks` key on a \
          source must stay an unknown field",
     );
     match err {
@@ -4691,7 +4689,7 @@ on_change = "evil"
     }
 }
 
-// TPH-001: full mise hook value grammar — string | { run, shell } table | mixed array
+// Full mise hook value grammar — string | { run, shell } table | mixed array
 
 #[test]
 fn target_hooks_on_change_parses_table_with_run_and_shell() {
@@ -5049,7 +5047,7 @@ post_sync = ["local-first", { run = "local-second", shell = "zsh -c" }]
     );
 }
 
-// TPH-008: [vars] table + phora.local.toml per-key overlay (M003)
+// [vars] table + phora.local.toml per-key overlay
 
 fn vars_of(cfg: &Config) -> &BTreeMap<String, String> {
     &cfg.vars
@@ -5186,7 +5184,7 @@ email = "work@code17.io"
     );
 }
 
-// TPH-008: template opt-in (M001) — per-binding `template` glob list + `.tmpl` suffix
+// Template opt-in — per-binding `template` glob list + `.tmpl` suffix
 
 fn refined<'a>(cfg: &'a Config, target: &str) -> &'a Binding {
     target_of(cfg, target)
@@ -5419,23 +5417,23 @@ dotfiles = { template = false }
     );
 }
 
-// TPH-008 / INV-8: a config using neither [vars] nor any template opt-in is
-// schema-stable — the new fields default to absent/empty and opt nothing in.
+// A config using neither [vars] nor any template opt-in is schema-stable — the
+// vars and template fields default to absent/empty and opt nothing in.
 
 #[test]
 fn feature_free_config_has_empty_vars_and_no_template_fields() {
-    // M001: the `.tmpl` opt-in is file-level not config-level, so INV-8 here is field-absence, NOT `!renders(".tmpl")`.
+    // The `.tmpl` opt-in is file-level not config-level, so schema stability here is field-absence, NOT `!renders(".tmpl")`.
     let cfg =
         Config::parse(EXAMPLE_TOML).expect("the feature-free example toml must parse unchanged");
     assert!(
         vars_of(&cfg).is_empty(),
-        "INV-8: a config with no [vars] table must carry an empty vars map"
+        "a config with no [vars] table must carry an empty vars map"
     );
     for (name, target) in &cfg.targets {
         for (_identity, binding) in target.sources.iter().flatten() {
             assert!(
                 binding.template.is_none(),
-                "INV-8: target `{name}` declares no `template` glob, so the field must be absent"
+                "target `{name}` declares no `template` glob, so the field must be absent"
             );
         }
     }
@@ -5603,7 +5601,7 @@ dotfiles = { template = ["*.conf"] }
     );
 }
 
-// BIND-KEY-001
+// Keyed bindings: the binding key is the identity, `source` defaults to it.
 mod keyed_bindings {
     use super::*;
 
@@ -6171,7 +6169,7 @@ mod parse_time_structural_validation {
              [targets.t.sources]\ndotfiles = {}\n",
         )
         .expect(
-            "scope keys (root/include/exclude) are owned by the SOURCE; the redesign rejects them \
+            "scope keys (root/include/exclude) are owned by the SOURCE; config rejects them \
              only at the BINDING, so source-level scope must still parse",
         );
     }

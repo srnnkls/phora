@@ -57,7 +57,7 @@ fn stage_request_borrows_the_projection_artifact_and_target_directly() {
     assert!(
         std::ptr::eq(request.artifact, artifact),
         "StageRequest.artifact is the very &ProjectedArtifact from the projection — deploy/apply \
-         consumes projection values directly, no clone, no conversion (the PR6 StageBridge is retired)"
+         consumes projection values directly, no clone, no conversion"
     );
     assert!(
         std::ptr::eq(request.target, &raw const target),
@@ -70,8 +70,7 @@ fn stage_request_borrows_the_projection_artifact_and_target_directly() {
     assert_eq!(
         request.variables.get("name").map(String::as_str),
         Some("world"),
-        "variables is the run's vars map — ctx.vars at today's ExportRequest build site in \
-         sync/target.rs — borrowed, not re-keyed"
+        "variables is the run's vars map, borrowed, not re-keyed"
     );
     assert!(
         !request.artifact.destination.as_str().is_empty(),
@@ -115,16 +114,16 @@ fn staged_artifact_frames_the_export_result_over_typed_destinations() {
     assert_eq!(
         (verbatim.files[0].size, verbatim.files[0].mtime),
         (8, 1_800_000_000),
-        "per-file size and mtime framing mirrors today's manifest entries"
+        "per-file size and mtime framing mirrors the manifest entries"
     );
     assert_eq!(
         verbatim.files[0].blake3.len(),
         64,
-        "per-file content digest framing mirrors today's manifest entries"
+        "per-file content digest framing mirrors the manifest entries"
     );
     assert!(
         verbatim.vars_digest.is_none(),
-        "vars_digest is None when no template rendered — the ExportResult framing being re-homed"
+        "vars_digest is None when no template rendered"
     );
     assert_eq!(
         templated.vars_digest.as_deref(),
@@ -162,6 +161,6 @@ fn staged_destination_is_the_projection_newtype_itself() {
         &round_trip, leaf_destination,
         "stage.rs reuses crate::projection::model::ArtifactRelativePath — one nominal type, so a \
          projected leaf destination and a staged destination compare directly, never re-parsed \
-         through a duplicate newtype (codex-R3-C1)"
+         through a duplicate newtype"
     );
 }

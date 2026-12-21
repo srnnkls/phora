@@ -1,4 +1,4 @@
-//! ARCH-004 zero-churn pin: source digests stay byte-identical across the cleanup refactor.
+//! Pins source digests byte for byte, so a lock written by an earlier release still matches.
 
 use std::path::Path;
 use std::str::FromStr;

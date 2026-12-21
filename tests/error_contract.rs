@@ -1,7 +1,6 @@
-//! ARCH-012 contract: each bounded context owns a thiserror enum, ports return
-//! typed errors, and the CLI-edge `Error` aggregates them via `From`. These are
-//! RED by compilation until `SourceError`/`StateError` exist and the conversions
-//! are wired. The renders pinned here must equal today's text in `error_text_pin`.
+//! Error contract: each bounded context owns a thiserror enum, ports return
+//! typed errors, and the CLI-edge `Error` aggregates them via `From`. The renders
+//! pinned here must equal the text pinned in `error_text_pin`.
 
 use std::error::Error as StdError;
 use std::path::Path;
@@ -76,7 +75,7 @@ fn cli_edge_error_converts_from_source_error_preserving_text() {
     assert_eq!(
         edge.to_string(),
         "source error: source dots: git backend cannot resolve a url source's empty refspec",
-        "From<SourceError> at the CLI edge must render identically to today's chained message"
+        "From<SourceError> at the CLI edge must render the chained message unchanged"
     );
 }
 
@@ -96,7 +95,7 @@ fn cli_edge_error_converts_from_store_error_preserving_text() {
     assert_eq!(
         edge.to_string(),
         "lock error: another phora process is running for this project (state.lock held)",
-        "From<StateError> at the CLI edge must render identically to today's lock-contention message"
+        "From<StateError> at the CLI edge must render the lock-contention message unchanged"
     );
 }
 

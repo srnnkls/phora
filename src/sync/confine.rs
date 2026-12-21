@@ -1,4 +1,4 @@
-//! Destination confinement for composed transitive targets (TDEP-CONFINE-001).
+//! Destination confinement for composed transitive targets.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -752,7 +752,7 @@ mod tests {
         );
     }
 
-    // ---- CLIFF-UNIFOLD-005: non-ASCII case-collision pins + casefold divergence ----
+    // ---- non-ASCII case-collision pins + casefold divergence -----------------------
 
     #[test]
     fn confine_fold_folds_latin_accented_case_variant_to_one_key() {

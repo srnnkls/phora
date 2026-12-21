@@ -504,8 +504,7 @@ pub struct ProjectedArtifact {
     pub destination: TargetPath,
     pub source: ResolvedSourceRef,
     pub materialization: Materialization,
-    /// Transitional kernel-typed field still read by target.rs/preview.rs/rebuild.rs;
-    /// retires with T015 once they consume `leaves`.
+    /// Kernel-typed view of the kept leaves, read by target.rs, preview.rs and rebuild.rs.
     pub kept_leaves: Vec<ResolvedTake>,
     pub leaves: Vec<ProjectedLeaf>,
 }

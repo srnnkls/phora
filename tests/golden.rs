@@ -1,5 +1,5 @@
 //! Golden snapshots of the real phora binary's observable output, captured as a
-//! subprocess so they survive internal refactors of the render path.
+//! subprocess so they stay independent of the render path's internals.
 
 use std::path::Path;
 use std::process::{Command, Output};

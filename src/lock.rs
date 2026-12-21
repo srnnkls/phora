@@ -284,7 +284,7 @@ mod tests {
         ParsedSource::parse("s", &raw).expect("source parses to typed form")
     }
 
-    // PAM-009: lock TOML round-trip
+    // Lock TOML round-trip
 
     #[test]
     fn lock_round_trips_through_toml() {
@@ -352,7 +352,7 @@ mod tests {
         }
     }
 
-    // PAM-010: merge_locks (regression guard)
+    // merge_locks
 
     #[test]
     fn merge_locks_local_overrides_base_by_name() {
@@ -697,7 +697,7 @@ config_digest = \"PLACEHOLDER\"
 
         assert!(
             source_matches(&source, &locked, &no_hosts(), Protocol::Https),
-            "an existing lock written with only today's fields must still match its source — \
+            "an existing lock written with only the base fields must still match its source — \
              no version bump, no new required field"
         );
     }
@@ -734,7 +734,7 @@ config_digest = \"PLACEHOLDER\"
         );
     }
 
-    // HTP-006: url-source lock identity (no resolved_remote, no refspec)
+    // Url-source lock identity (no resolved_remote, no refspec)
 
     /// A url-mode `Source`: only `url` set, so `mode()` is `SourceMode::Url` and
     /// `resolved_remote` fabricates a bogus github url that must NOT be consulted.
@@ -841,7 +841,7 @@ config_digest = \"PLACEHOLDER\"
         );
     }
 
-    // ARCH-005: local `path` source has the same lock identity as its `git=<localpath>` alias
+    // A local `path` source has the same lock identity as its `git=<localpath>` alias
 
     #[test]
     fn local_path_source_matches_lock_keyed_by_the_local_path() {
@@ -881,7 +881,7 @@ config_digest = \"PLACEHOLDER\"
         );
     }
 
-    // PTV-004: merge dedups by (name, resolved ref), not name alone
+    // Merge dedups by (name, resolved ref), not name alone
 
     #[test]
     fn merge_locks_dedups_ref_split_source_by_name_and_ref_not_name_alone() {
@@ -966,7 +966,7 @@ config_digest = \"PLACEHOLDER\"
         );
     }
 
-    // PAM-011: split_locks
+    // split_locks
 
     #[test]
     fn split_locks_without_overrides_yields_no_local_lock() {
@@ -1274,7 +1274,7 @@ config_digest = \"blake3:cfg\"
         );
     }
 
-    // Guards existing_literal_git_lock_deserializes_and_matches: a future optional lock field (PTV-004) must skip-serialize so bare locks stay byte-identical.
+    // Guards existing_literal_git_lock_deserializes_and_matches: an optional lock field must skip-serialize so bare locks stay byte-identical.
     #[test]
     fn bare_locked_source_serializes_only_existing_fields() {
         let lock = Lock {
@@ -1318,7 +1318,7 @@ config_digest = \"blake3:cfg\"
         );
     }
 
-    // TDEP-LOCK-001: dependency-instance namespaced graph + consumer-owned trusted hooks
+    // Dependency-instance namespaced graph + consumer-owned trusted hooks
 
     #[test]
     fn transitive_locked_source_emits_instance_key() {

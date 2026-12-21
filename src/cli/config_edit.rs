@@ -1270,7 +1270,7 @@ mod tests {
         assert!(cfg.targets["t"].sources.as_ref().unwrap().is_empty());
     }
 
-    // PTV-006: binding-level ref flags (--branch/--tag/--rev) write a TABLE entry.
+    // Binding-level ref flags (--branch/--tag/--rev) write a TABLE entry.
 
     fn refined_binding<'a>(cfg: &'a Config, target: &str) -> (&'a str, &'a crate::config::Binding) {
         let bindings = cfg.targets[target]

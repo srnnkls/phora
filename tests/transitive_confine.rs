@@ -1,4 +1,4 @@
-//! RED pins for TDEP-CONFINE-001 destination confinement against the real deploy path.
+//! Destination confinement of transitive composition against the real deploy path.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -103,11 +103,11 @@ fn commit_repo(dir: &Path, files: &[(&str, &str)], manifest: &str) {
     git(dir, &["commit", "-m", "fixture"]);
 }
 
-fn reject_unknown_field_stub(stderr: &str) {
+fn assert_not_rejected_as_unknown_field(stderr: &str) {
     assert!(
         !stderr.contains("unknown field"),
         "`transitive`/`offers` must drive real composition, not be rejected by \
-         deny_unknown_fields; got a parse stub: {stderr}"
+         deny_unknown_fields; got: {stderr}"
     );
 }
 
@@ -151,7 +151,7 @@ fn anchor_side_symlink_ancestor_is_rejected_at_write_time() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
 
     assert!(
         !out.status.success(),
@@ -193,7 +193,7 @@ fn transitive_source_declaring_deploy_link_is_rejected() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
 
     assert!(
         !out.status.success(),
@@ -294,7 +294,7 @@ fn dep_cannot_write_into_the_consumer_cwd_git_directory() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
 
     assert!(
         !out.status.success(),
@@ -345,7 +345,7 @@ fn copy_staging_stays_under_the_confined_anchor_not_the_raw_target_parent() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
 
     let confined_dst = anchor.join("pkg/owned.txt");
     assert!(
@@ -384,7 +384,7 @@ fn prune_retains_imported_transitive_artifacts() {
 
     let first = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&first.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         first.status.success(),
         "first sync must succeed; stderr: {stderr}"

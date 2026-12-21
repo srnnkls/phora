@@ -1,4 +1,4 @@
-//! End-to-end acceptance for the ARCH-002 dotfile opt-in, driven through the real phora binary.
+//! End-to-end acceptance for the dotfile opt-in, driven through the real phora binary.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -150,13 +150,12 @@ fn rewrite_include(fixture: &Fixture, include: &str) {
     write(&fixture.cwd.path().join("phora.toml"), config.as_bytes());
 }
 
-// SMR-033: narrowing the offer (drop `.config`) then `sync --prune` to reclaim the
-// stranded artifact currently hard-errors — `validate_sealed_offer` runs before prune and
-// rejects the now-unoffered recorded artifact (sync/mod.rs). The eventual prune-on-narrow
-// model must instead DELETE it; this pins that intended behavior and is re-enabled when
-// SMR-033 lands.
+// Narrowing the offer (drop `.config`) then `sync --prune` to reclaim the stranded
+// artifact hard-errors: `validate_sealed_offer` runs before prune and rejects the
+// now-unoffered recorded artifact (sync/mod.rs). Prune-on-narrow must instead DELETE it;
+// this pins that behavior.
 #[test]
-#[ignore = "SMR-033: validate_sealed_offer locks out prune of a narrowed offer; re-enable with prune-on-narrow"]
+#[ignore = "validate_sealed_offer locks out prune of a narrowed offer until prune-on-narrow exists"]
 fn prune_deletes_dotfile_artifact_dropped_from_config() {
     let fixture = build_fixture("[\".config\"]");
     sync(&fixture);

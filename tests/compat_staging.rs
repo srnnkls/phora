@@ -1,7 +1,7 @@
-//! T003 staging-matrix baselines (INV-5): byte-exact golden fixtures pinning the
-//! staging surface (driven through `phora::sync::stage_artifact`, captured on
-//! unmoved `main` from the pre-relocation export port), so every staged byte
-//! stays identical through the source → projection → sync refactor.
+//! Staging-matrix baselines (INV-5): byte-exact golden fixtures pinning the
+//! staging surface, driven through `phora::sync::stage_artifact`, so every staged
+//! byte stays identical across releases. Regenerate with `PHORA_UPDATE_GOLDEN=1`,
+//! outside CI, while `src/`, `Cargo.toml` and `Cargo.lock` match `BASELINE_COMMIT`.
 //!
 //! Every pinned value is either content-addressed (the artifact/manifest blake3
 //! digests frame the deployed path + kind tag + rendered bytes, independent of the
@@ -11,7 +11,7 @@
 //! pinned. Nothing pinned varies per run, so no path/id normalization or hex sweep
 //! is applied — the raw bytes are the assertion.
 //!
-//! Serialized under `tests/compat/staging/` — a directory distinct from the T002
+//! Serialized under `tests/compat/staging/` — a directory distinct from the
 //! `tests/compat/serialized/` matrix — so the two baselines never race on a shared
 //! fixture write.
 #![cfg(unix)]
@@ -39,7 +39,7 @@ use tempfile::TempDir;
 
 mod common;
 
-/// The unmoved production baseline this matrix is pinned against (INV-5). HEAD has
+/// The production baseline this matrix is pinned against (INV-5). HEAD has
 /// moved past it with test-only commits, so regeneration guards on production parity
 /// (`src/`, `Cargo.toml`, `Cargo.lock` unchanged since here) rather than `HEAD == this`.
 const BASELINE_COMMIT: &str = "92c784e3b14496be25dcecc8d4500e32b52b1c50";
@@ -150,18 +150,18 @@ fn regenerate_golden(path: &Path, actual: &str) {
     match production_matches_baseline() {
         Some(true) => {}
         Some(false) => panic!(
-            "refusing to regenerate T003 staging baselines: production (src/, Cargo.toml, \
+            "refusing to regenerate staging baselines: production (src/, Cargo.toml, \
              Cargo.lock) has diverged from the pinned baseline {BASELINE_COMMIT}, so a capture \
-             would freeze post-refactor behavior instead of the baseline it must diff against."
+             would freeze changed behavior instead of the baseline it must diff against."
         ),
         None => panic!(
-            "refusing to regenerate T003 staging baselines: `git diff` against {BASELINE_COMMIT} \
-             did not run (git unavailable or not a repo); baselines must reflect unmoved production."
+            "refusing to regenerate staging baselines: `git diff` against {BASELINE_COMMIT} \
+             did not run (git unavailable or not a repo); baselines must reflect pinned production."
         ),
     }
     if let Some(reason) = tracked_worktree_is_dirty() {
         panic!(
-            "refusing to regenerate T003 staging baselines: the production pathspec (src/, \
+            "refusing to regenerate staging baselines: the production pathspec (src/, \
              Cargo.toml, Cargo.lock) is not clean or git could not verify it, so the capture \
              would not reflect pinned production. Commit or stash production changes first \
              (untracked fixtures and edited test harnesses elsewhere are fine). Details: {reason}"
@@ -195,7 +195,7 @@ fn assert_golden(name: &str, actual: &str) {
     }
     assert!(
         path.exists(),
-        "golden fixture missing: {} (regenerate the T003 baseline with PHORA_UPDATE_GOLDEN=1)",
+        "golden fixture missing: {} (regenerate the staging baseline with PHORA_UPDATE_GOLDEN=1)",
         path.display()
     );
     let expected = std::fs::read_to_string(&path).expect("read golden fixture");
@@ -625,7 +625,7 @@ fn template_render_error_is_byte_identical() {
     assert_golden("template_error.golden", &format!("{err}\n"));
 }
 
-// ─── extended staging matrix (T003-extension: full relocated staging surface) ─
+// ─── extended staging matrix ─────────────────────────────────────────────────
 
 /// A second source repo carrying the shapes the base fixture omits: a file nested two
 /// directories deep, a `.tmpl` whose loop exhausts the render fuel, two files a glob opt-in

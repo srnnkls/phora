@@ -891,7 +891,7 @@ mod offer_tests {
                 .vcs_excludes()
                 .iter()
                 .any(|pattern| pattern.contains(".git")),
-            "the implicit full offer must bound `everything` by pruning `.git/`/VCS metadata (M5); \
+            "the implicit full offer must bound `everything` by pruning `.git/`/VCS metadata; \
              got vcs excludes: {:?}",
             offer.vcs_excludes()
         );
@@ -913,7 +913,7 @@ mod offer_tests {
         assert_eq!(
             offer.excludes(),
             ["skills/private/**"],
-            "the offer must expose exclude patterns; exclude-wins composition is resolved at SMR-020"
+            "the offer must expose exclude patterns; exclude-wins composition is resolved by `OfferSelection`"
         );
     }
 
@@ -930,7 +930,7 @@ mod offer_tests {
                 .iter()
                 .all(|pattern| pattern.contains(".git")),
             "the only dotted thing the offer surface prunes is VCS metadata; no blanket dotfile \
-             opt-out may appear (D4/RQ-3 — dotfiles MATCH, 100% gitignore); got: {:?}",
+             opt-out may appear (dotfiles MATCH under gitignore semantics); got: {:?}",
             offer.vcs_excludes()
         );
         assert!(
@@ -949,8 +949,8 @@ mod offer_tests {
         assert_eq!(
             offer.root(),
             Some(Path::new("nested/here")),
-            "the offer must expose `root` so SMR-020 re-anchors gitignore matching and publishes \
-             a root-relative namespace (D20)"
+            "the offer must expose `root` so `OfferSelection` re-anchors gitignore matching and \
+             publishes a root-relative namespace"
         );
     }
 

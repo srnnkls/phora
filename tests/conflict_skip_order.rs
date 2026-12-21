@@ -130,8 +130,8 @@ fn non_tty_skip_lines_keep_their_at_entry_apply_order_across_conflicts() {
         .unwrap_or_else(|| panic!("the zulu skip line must be emitted; stderr:\n{stderr}"));
     assert!(
         alpha_at < zulu_at,
-        "the two non-TTY warn+skip lines must stay in apply-pass (alpha-before-zulu) order — the \
-         parity T033 must preserve when only the DECISION moves to preflight; stderr:\n{stderr}"
+        "the two non-TTY warn+skip lines must stay in apply-pass (alpha-before-zulu) order even though the \
+         decision is made in preflight; stderr:\n{stderr}"
     );
     assert!(
         stderr.contains("use --force to overwrite"),

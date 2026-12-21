@@ -1,18 +1,18 @@
-//! T004 journal/recovery baselines (INV-9): byte-exact golden fixtures pinning the
+//! Journal/recovery baselines: byte-exact golden fixtures pinning the
 //! crash-safety surface of `sync::{Journal, JournalEntry, recovery_sweep,
-//! apply_artifact, link_artifact, copy_tree}` on unmoved `main`, so every journaled
-//! intent, recovery outcome, and rollback path stays identical through the source →
-//! projection → sync refactor. These are the INV-9 oracle the PR9/PR11 diffs measure
-//! against (C1).
+//! apply_artifact, link_artifact, copy_tree}`, so every journaled intent, recovery
+//! outcome, and rollback path stays identical across releases. Regenerate with
+//! `PHORA_UPDATE_GOLDEN=1`, outside CI, while `src/`, `Cargo.toml` and `Cargo.lock`
+//! match `BASELINE_COMMIT`.
 //!
 //! Every pinned value is either content-addressed (per-file blake3 digests) or
 //! caller-fixed (record fields, mtimes, and paths are chosen constants). Only the one
 //! genuinely per-run-varying token — the tempdir root the fixture lives under — is
 //! normalized, by its own literal value, so no unrelated digest is ever scrubbed.
 //!
-//! Serialized under `tests/compat/recovery/` — a directory distinct from the T002
-//! `tests/compat/serialized/`, the T003 `tests/compat/staging/`, and the T004
-//! `tests/compat/cli/` matrices — so the baselines never race on a shared fixture write.
+//! Serialized under `tests/compat/recovery/` — a directory distinct from the
+//! `tests/compat/serialized/`, `tests/compat/staging/`, and `tests/compat/cli/`
+//! matrices — so the baselines never race on a shared fixture write.
 
 #![cfg(unix)]
 
@@ -32,12 +32,12 @@ use tempfile::TempDir;
 
 mod common;
 
-/// The unmoved production baseline this matrix is pinned against (INV-9). HEAD has moved
+/// The production baseline this matrix is pinned against. HEAD has moved
 /// past it with test-only commits, so regeneration guards on production parity rather
 /// than `HEAD == this`.
 const BASELINE_COMMIT: &str = "92c784e3b14496be25dcecc8d4500e32b52b1c50";
 
-// ─── golden-fixture harness (reused verbatim from the T003 staging matrix) ──────
+// ─── golden-fixture harness (shared with the staging matrix) ────────────────────
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compat/recovery")
@@ -141,18 +141,18 @@ fn regenerate_golden(path: &Path, actual: &str) {
     match production_matches_baseline() {
         Some(true) => {}
         Some(false) => panic!(
-            "refusing to regenerate T004 recovery baselines: production (src/, Cargo.toml, \
+            "refusing to regenerate recovery baselines: production (src/, Cargo.toml, \
              Cargo.lock) has diverged from the pinned baseline {BASELINE_COMMIT}, so a capture \
-             would freeze post-refactor behavior instead of the baseline it must diff against."
+             would freeze changed behavior instead of the baseline it must diff against."
         ),
         None => panic!(
-            "refusing to regenerate T004 recovery baselines: `git diff` against {BASELINE_COMMIT} \
-             did not run (git unavailable or not a repo); baselines must reflect unmoved production."
+            "refusing to regenerate recovery baselines: `git diff` against {BASELINE_COMMIT} \
+             did not run (git unavailable or not a repo); baselines must reflect pinned production."
         ),
     }
     if let Some(reason) = tracked_worktree_is_dirty() {
         panic!(
-            "refusing to regenerate T004 recovery baselines: the production pathspec (src/, \
+            "refusing to regenerate recovery baselines: the production pathspec (src/, \
              Cargo.toml, Cargo.lock) is not clean or git could not verify it, so the capture \
              would not reflect pinned production. Commit or stash production changes first \
              (untracked fixtures and edited test harnesses elsewhere are fine). Details: {reason}"
@@ -186,7 +186,7 @@ fn assert_golden(name: &str, actual: &str) {
     }
     assert!(
         path.exists(),
-        "golden fixture missing: {} (regenerate the T004 recovery baseline with PHORA_UPDATE_GOLDEN=1)",
+        "golden fixture missing: {} (regenerate the recovery baseline with PHORA_UPDATE_GOLDEN=1)",
         path.display()
     );
     let expected = std::fs::read_to_string(&path).expect("read golden fixture");

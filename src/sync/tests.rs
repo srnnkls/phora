@@ -484,7 +484,7 @@ fn sync_reads_one_projection_inventory_across_drop_deploy_and_prune() {
     );
 }
 
-// ── config helpers (target-less so Phase 2/3 are no-ops) ───────
+// ── config helpers (target-less so deploy and prune are no-ops) ─
 
 fn config_with_source(name: &str, url: &str) -> Config {
     let toml = format!("version = 1\n\n[sources.{name}]\ngit = \"{url}\"\nbranch = \"main\"\n");
@@ -650,7 +650,7 @@ fn config_digest_of(cfg: &Config, name: &str) -> String {
     parsed_of(cfg, name).config_digest()
 }
 
-// ── Phase 1: resolve + lock build ──────────────────────────────
+// ── resolve + lock build ───────────────────────────────────────
 
 #[test]
 fn resolves_source_with_no_prior_lock_into_base_lock() {
@@ -707,7 +707,7 @@ fn resolves_source_with_no_prior_lock_into_base_lock() {
     );
 }
 
-// ── Phase 1: link-source resolution (DLD-009) ──────────────────
+// ── link-source resolution ─────────────────────────────────────
 
 /// A link-mode source whose `git` is the local working-tree path `url`.
 fn config_with_link_source(name: &str, url: &str) -> Config {
@@ -769,7 +769,7 @@ fn link_source_resolves_without_mirror_into_audit_lock_entry() {
     );
 }
 
-/// The link carve-out is observable on the store: zero refreshes and zero
+/// The link-mode fetch exemption is observable on the store: zero refreshes and zero
 /// snapshot reads for the link source.
 #[test]
 fn link_source_skips_fetch_and_mirror_digest() {
@@ -806,7 +806,7 @@ fn link_source_skips_fetch_and_mirror_digest() {
     );
 }
 
-// ── Phase 1: source_matches skip (no refetch) ──────────────────
+// ── source_matches skip (no refetch) ───────────────────────────
 
 #[test]
 fn matching_lock_reuses_commit_without_refetch() {
@@ -986,7 +986,7 @@ fn non_matching_lock_triggers_fetch() {
     );
 }
 
-// ── TDEP-LOCK-001: --frozen refuses to fetch absent/drifted sources ────
+// ── --frozen refuses to fetch absent/drifted sources ────────────────
 
 struct DenyNetworkBackend<'a> {
     inner: &'a GitBackend,
@@ -1206,7 +1206,7 @@ fn non_frozen_reresolves_drifted_lock_entry() {
     );
 }
 
-// ── Phase 1: --force keeps the lock ────────────────────────────
+// ── --force keeps the lock ─────────────────────────────────────
 
 #[test]
 fn force_keeps_the_locked_commit_when_upstream_moves() {
@@ -1260,7 +1260,7 @@ fn force_keeps_the_locked_commit_when_upstream_moves() {
     );
 }
 
-// ── Phase 1: lock routing (base vs local) ──────────────────────
+// ── lock routing (base vs local) ───────────────────────────────
 
 #[test]
 fn local_only_source_routes_into_the_local_lock() {
@@ -1335,7 +1335,7 @@ fn base_only_run_produces_no_local_lock() {
     );
 }
 
-// ── Phase 2/3 (7b): export/deploy, collision, skip, warn, prune ─
+// ── export/deploy, collision, skip, warn, prune ────────────────
 
 use std::path::PathBuf;
 
@@ -1616,7 +1616,7 @@ fn sync_skips_clean_artifact_on_second_run_without_re_export() {
     );
     counting.reset_read_probe();
 
-    // Reuse the lock from the first run so Phase 1 also skips refetch; the second
+    // Reuse the lock from the first run so resolve also skips refetch; the second
     // run must find the artifact Clean and NOT re-stage/re-deploy it.
     let second = sync(
         &input(&cfg, None, Some(first.base_lock.clone()), None, false),
@@ -1669,7 +1669,7 @@ fn sync_errors_on_flat_layout_collision_naming_artifact_sources_and_target() {
     drop(fx_b);
 }
 
-// ── R4: cross-target physical destination overlap ──────────────
+// ── cross-target physical destination overlap ──────────────────
 
 fn assert_overlap_rejected(
     result: Result<SyncOutput>,
@@ -1680,35 +1680,34 @@ fn assert_overlap_rejected(
 ) {
     let Err(err) = result else {
         panic!(
-            "R4: targets `{}` and `{}` whose physical destinations overlap must hard-error \
-             sync-side (SelectionDiagnostic-shaped) BEFORE any staging/mutation — today sync \
-             warns+skips or deploys",
+            "targets `{}` and `{}` whose physical destinations overlap must hard-error \
+             sync-side (SelectionDiagnostic-shaped) BEFORE any staging/mutation",
             targets.0, targets.1
         );
     };
     let msg = err.to_string();
     assert!(
         msg.contains(targets.0) && msg.contains(targets.1),
-        "R4: the overlap diagnostic must name BOTH offending targets `{}` and `{}`; got: {msg}",
+        "the overlap diagnostic must name BOTH offending targets `{}` and `{}`; got: {msg}",
         targets.0,
         targets.1
     );
     assert!(
         msg.contains(overlap),
-        "R4: the overlap diagnostic must name the overlapping physical path `{overlap}`; got: {msg}"
+        "the overlap diagnostic must name the overlapping physical path `{overlap}`; got: {msg}"
     );
     let records = registry
         .all_artifacts()
         .expect("list_all after a pre-mutation rejection");
     assert!(
         records.is_empty(),
-        "R4: zero mutation — registry.all_artifacts() must be empty after the pre-mutation overlap \
+        "zero mutation — registry.all_artifacts() must be empty after the pre-mutation overlap \
          check errs, got {records:?}"
     );
     for root in absent_roots {
         assert!(
             !root.exists(),
-            "R4: no target root/artifact may reach disk before the overlap check errs: {}",
+            "no target root/artifact may reach disk before the overlap check errs: {}",
             root.display()
         );
     }
@@ -1914,7 +1913,7 @@ fn sync_allows_two_targets_with_disjoint_physical_roots() {
     drop(si);
 }
 
-/// R4 aliasing: a relative and an absolute spelling of one physical destination must
+/// Overlap aliasing: a relative and an absolute spelling of one physical destination must
 /// collide exactly like the equal-absolute case, since the guard absolutizes each
 /// target path against `current_dir()` before comparing.
 #[test]
@@ -2148,7 +2147,7 @@ fn sync_allows_targets_whose_roots_share_a_string_prefix_but_no_ancestor_relatio
 
     assert!(
         base.join("shared/od/f.txt").exists() && base.join("shared-other/id/g.txt").exists(),
-        "R4 must use path-component ancestor semantics (touches()), not naive string-prefix — \
+        "the overlap check must use path-component ancestor semantics (touches()), not naive string-prefix — \
          `<base>/shared` and `<base>/shared-other` are siblings, not overlapping"
     );
 
@@ -2188,8 +2187,8 @@ fn fresh_backend_registry() -> (TempDir, TempDir, GitBackend, FileStateStore) {
     (git_dir, state_dir, backend, registry)
 }
 
-/// PBR-004: an aliased binding keys its record path by IDENTITY (the `as`) yet must
-/// record the UNDERLYING source name in the new `source` field, so provenance survives.
+/// An aliased binding keys its record path by IDENTITY (the `as`) yet must
+/// record the UNDERLYING source name in its `source` field, so provenance survives.
 #[test]
 fn aliased_binding_records_underlying_source_at_identity_path() {
     let (src, url) = build_multi_root_repo();
@@ -2272,7 +2271,7 @@ fn prefixed_custom_separator_persists_on_record_and_reconstructs_orphan_path() {
     );
 }
 
-/// PBR-004: two aliases of ONE source must not collide — distinct record paths keyed
+/// Two aliases of ONE source must not collide — distinct record paths keyed
 /// by identity, both carrying the SAME underlying `source`.
 #[test]
 fn two_aliases_of_one_source_each_record_the_shared_underlying_source() {
@@ -2311,9 +2310,9 @@ fn two_aliases_of_one_source_each_record_the_shared_underlying_source() {
     drop(src);
 }
 
-/// PBR-004 back-compat: a BARE binding (identity == source) keys its record path at
+/// Back-compat: a BARE binding (identity == source) keys its record path at
 /// …/artifacts/<source>/ AND records `source` == the source name, byte-identical to
-/// the pre-PBR behaviour.
+/// records written before bindings could alias a source.
 #[test]
 fn bare_binding_records_source_equal_to_identity() {
     let fx = build_sync_fixture();
@@ -2343,7 +2342,7 @@ fn bare_binding_records_source_equal_to_identity() {
     );
 }
 
-/// PBR-004: `rebuild-registry` must round-trip an alias — after rebuild the record is
+/// `rebuild-registry` must round-trip an alias — after rebuild the record is
 /// keyed by IDENTITY (path == …/artifacts/nvim/) and carries the UNDERLYING `source`.
 #[test]
 fn rebuild_round_trips_aliased_underlying_source() {
@@ -2693,7 +2692,7 @@ fn sync_with_force_overwrites_modified_registry_artifact() {
     );
 }
 
-// ── T020 / R7: ejection stays authoritative across a mode transition ────
+// ── ejection stays authoritative across a mode transition ────────────
 
 /// One `link`-deploy source over a single flat target, so a re-sync over an
 /// already-copied dst flips the deploy mode and sets `mode_transition`.
@@ -2717,7 +2716,7 @@ fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// R7: an EJECTED artifact under a copy→link mode transition must be a SILENT
+/// An EJECTED artifact under a copy→link mode transition must be a SILENT
 /// SKIP — the mode flip must NOT redeploy over user-ejected content. The dst
 /// keeps its ejected shape (a real dir), the ejection entry survives, and the run
 /// does not fail.
@@ -2758,12 +2757,12 @@ fn ejected_copy_to_link_mode_transition_is_a_silent_skip_never_redeploys() {
     assert!(!out.had_failures, "a silent ejected skip is not a failure");
     assert!(
         !is_symlink(&dst) && dst.is_dir(),
-        "R7: the mode transition must NOT redeploy over ejected content as a symlink"
+        "the mode transition must NOT redeploy over ejected content as a symlink"
     );
     assert_eq!(
         std::fs::read(dst.join("init.lua")).expect("ejected file still present"),
         b"-- ejected, do not touch\n",
-        "R7: ejected content must be left byte-for-byte untouched"
+        "ejected content must be left byte-for-byte untouched"
     );
     assert!(
         registry
@@ -2771,17 +2770,17 @@ fn ejected_copy_to_link_mode_transition_is_a_silent_skip_never_redeploys() {
             .expect("reload ejected")
             .iter()
             .any(|e| e.source == "editor-src" && e.artifact == "editor"),
-        "R7: ejection stays authoritative — the entry must survive the sync"
+        "ejection stays authoritative — the entry must survive the sync"
     );
     assert!(
         registry.artifact(&key).expect("registry get").is_some(),
-        "R7: the ejected record must be kept, not dropped"
+        "the ejected record must be kept, not dropped"
     );
 
     drop(src);
 }
 
-/// R7 frozen face: a frozen + lockless sync whose only pending cell is
+/// Frozen face: a frozen + lockless sync whose only pending cell is
 /// Ejected + `mode_transition` must be WRITE-FREE — it passes with no read-only
 /// refusal, because an ejected cell reconciles to no change (unlike a Modified or
 /// Foreign conflict, which would count as a pending write and be refused).
@@ -2831,7 +2830,7 @@ fn frozen_lockless_ejected_mode_transition_is_write_free() {
     drop(src);
 }
 
-// ── DGI-003: sync write-path persists the revalidated stat ─────
+// ── sync write-path persists the revalidated stat ──────────────
 
 fn read_mtime_secs(path: &Path) -> u64 {
     std::fs::metadata(path)
@@ -2953,7 +2952,7 @@ fn sync_refreshes_record_stat_for_touched_but_identical_file() {
     assert_eq!(
         refreshed.mtime, touched_mtime,
         "the sync write-path must persist the revalidated file's NEW mtime so it returns to the \
-         fast path — pre-DGI-003 the record keeps the stale mtime"
+         fast path instead of keeping the stale mtime"
     );
     assert_eq!(
         refreshed.size, recorded.size,
@@ -3033,8 +3032,8 @@ fn second_sync_after_revalidation_hits_fast_path_without_reexport() {
     assert!(
         matches!(state, ArtifactState::Clean),
         "once the write-path persists the revalidated stat the record matches disk, so the \
-         artifact must read Clean (fast path, no re-hash) — pre-DGI-003 the stale record \
-         re-escalates to Revalidated, got {state:?}"
+         artifact must read Clean (fast path, no re-hash) rather than re-escalating \
+         to Revalidated, got {state:?}"
     );
 
     let refreshed_record = fx
@@ -3290,8 +3289,8 @@ fn sync_refreshes_every_touched_identical_file_in_a_multi_file_artifact() {
 
     assert_eq!(
         init_after.mtime, init_new_mtime,
-        "the write-path must refresh init.lua to ITS new on-disk mtime — pre-DGI-003 it keeps the \
-         stale mtime"
+        "the write-path must refresh init.lua to ITS new on-disk mtime, not keep the stale \
+         mtime"
     );
     assert_eq!(
         notes_after.mtime, notes_new_mtime,
@@ -3412,9 +3411,9 @@ fn sync_modified_artifact_persists_no_refresh_for_touched_identical_sibling() {
     );
 }
 
-// ── linked artifact idempotence (DLD-005, H1) ──────────────────
+// ── linked artifact idempotence ────────────────────────────────
 
-/// H1: without `Linked` in the `matches!` guard at the deploy closure, Linked falls to
+/// Without `Linked` in the `matches!` guard at the deploy closure, Linked falls to
 /// `None => Overwrite` and re-deploys every sync; this pins the no-op.
 #[cfg(unix)]
 fn assert_linked_artifact_state(dst: &Path, registry: &FileStateStore) {
@@ -3530,7 +3529,7 @@ fn second_deploy_over_correct_link_is_a_noop() {
     assert_eq!(
         counting.read_count(),
         0,
-        "a correct linked artifact must NOT be re-exported on a second sync (H1 re-deploy)"
+        "a correct linked artifact must NOT be re-exported on a second sync"
     );
     assert!(
         std::fs::symlink_metadata(&dst)
@@ -4996,7 +4995,7 @@ fn interactive_input<'a>(
 }
 
 /// Deploy once, then edit a recorded file so the artifact reads Modified on the next run.
-/// Returns the base lock from the first sync (so Phase 1 reuses the same commit).
+/// Returns the base lock from the first sync (so resolve reuses the same commit).
 fn deploy_then_modify(fx: &SyncFixture, td: &TargetDir, cfg: &Config) -> Lock {
     let first = sync(
         &input(cfg, None, None, None, false),
@@ -5831,7 +5830,7 @@ fn non_interactive_still_warns_and_skips_modified_without_resolver() {
     );
 }
 
-// ── preflight conflict resolution: resolve-before-staging & abort fail-fast (T033) ──
+// ── preflight conflict resolution: resolve-before-staging & abort fail-fast ──
 
 fn phora_staging_present(dirs: &[PathBuf]) -> bool {
     dirs.iter().any(|dir| dir_has_phora_descendant(dir))
@@ -6402,7 +6401,7 @@ fn sync_runs_recovery_sweep_finishing_a_swapped_but_unrecorded_artifact() {
     std::fs::create_dir_all(&crashed_dst).expect("mkdir crashed dst");
     std::fs::write(crashed_dst.join("recovered.txt"), b"recovered\n").expect("write dst file");
 
-    // The crashed record's source `ghost-src` is bound to no target, so D9's offer check skips
+    // The crashed record's source `ghost-src` is bound to no target, so the sealed-offer check skips
     // it (offered.get(..) is None) — keeping this a pure recovery test, not a sealed-offer one.
     let crashed_key = artifact_key("dest", "ghost-src", "orphan-artifact");
     let record = ArtifactRecord {
@@ -6474,7 +6473,7 @@ fn sync_runs_recovery_sweep_finishing_a_swapped_but_unrecorded_artifact() {
             .artifact(&crashed_key)
             .expect("post-sync get")
             .is_some(),
-        "`orphan-artifact` is not a name Phase 2 discovers (the fixture exposes `editor`), so \
+        "`orphan-artifact` is not a name deploy discovers (the fixture exposes `editor`), so \
              its record can only exist if the start-of-sync recovery_sweep finished the crashed swap"
     );
     assert!(
@@ -6482,8 +6481,8 @@ fn sync_runs_recovery_sweep_finishing_a_swapped_but_unrecorded_artifact() {
             .artifact(&artifact_key("dest", "editor-src", "editor"))
             .expect("post-sync get for editor")
             .is_some(),
-        "premise: Phase 2 deploys the discovered `editor` artifact (distinct from the swept one), \
-             proving the swept record was not a Phase 2 side effect"
+        "premise: deploy deploys the discovered `editor` artifact (distinct from the swept one), \
+             proving the swept record was not a deploy side effect"
     );
     assert!(
         journal
@@ -6494,7 +6493,7 @@ fn sync_runs_recovery_sweep_finishing_a_swapped_but_unrecorded_artifact() {
     );
 }
 
-/// Wraps a real `GitBackend` but returns `Err` from `resolve`, forcing Phase 1
+/// Wraps a real `GitBackend` but returns `Err` from `resolve`, forcing resolve
 /// (`resolve_sources`) to fail. The recovery sweep touches only journal + registry +
 /// filesystem, so it can still complete despite the backend error.
 struct FailingResolveBackend<'a> {
@@ -6532,7 +6531,7 @@ impl SourceStore for FailingResolveBackend<'_> {
 }
 
 #[test]
-fn sync_runs_recovery_before_phase1_even_when_resolve_fails() {
+fn sync_runs_recovery_before_resolve_even_when_resolve_fails() {
     let fx = build_sync_fixture();
     let td = TargetDir::new();
     let cfg =
@@ -6604,7 +6603,7 @@ fn sync_runs_recovery_before_phase1_even_when_resolve_fails() {
 
     assert!(
         result.is_err(),
-        "premise: Phase 1 (resolve_sources) must fail when the backend's resolve errors"
+        "premise: resolve (resolve_sources) must fail when the backend's resolve errors"
     );
 
     assert!(
@@ -6612,7 +6611,7 @@ fn sync_runs_recovery_before_phase1_even_when_resolve_fails() {
             .artifact(&crashed_key)
             .expect("post-sync get")
             .is_some(),
-        "recovery must run at the TRUE START (before Phase 1): the crashed record exists only \
+        "recovery must run at the TRUE START (before resolve): the crashed record exists only \
              if recovery_sweep finished the swap before resolve_sources returned its error"
     );
     assert!(
@@ -6620,7 +6619,7 @@ fn sync_runs_recovery_before_phase1_even_when_resolve_fails() {
             .entries()
             .expect("read journal after sync")
             .is_empty(),
-        "recovery running before Phase 1 must have CLEARED the journal despite the Phase 1 error"
+        "recovery running before resolve must have CLEARED the journal despite the resolve error"
     );
 }
 
@@ -7510,13 +7509,13 @@ fn rebuild_spares_user_owned_top_level_dotfile_from_foreign() {
     assert!(
         !report.foreign.iter().any(|p| p.ends_with(".cache")),
         "a user-owned top-level dotfile must NOT be reported foreign by rebuild-registry; \
-         an orphaned managed dotfile is reclaimed by `sync --prune` (SMR-033), not flagged here; \
+         an orphaned managed dotfile is reclaimed by `sync --prune`, not flagged here; \
          got {:?}",
         report.foreign
     );
 }
 
-// ── DLD-003: mode-aware working-tree discovery ─────────────────
+// ── mode-aware working-tree discovery ──────────────────────────
 
 /// A plain on-disk working tree (not a git repo) with three real artifact
 /// dirs, a `.hidden` dotdir, a regular file, and an `uncommitted` dir that
@@ -7639,7 +7638,7 @@ fn worktree_scan_missing_root_errors() {
     );
 }
 
-/// Cross-site invariant (review C2): a Link source must be discovered from
+/// Cross-site invariant: a Link source must be discovered from
 /// DISK in `rebuild_registry`, never via the backend's `list_source_leaves` seam.
 fn config_link_source_one_target(source: &str, link_git: &Path, target_path: &Path) -> Config {
     config_link_source_one_target_with_layout(source, link_git, target_path, "by-source")
@@ -7719,7 +7718,7 @@ fn rebuild_discovers_link_source_from_disk_never_via_odb() {
         counting.discover_count(),
         0,
         "a Link source must be discovered from disk in rebuild_registry; \
-             the ODB backend's list_source_leaves must NOT be called (review C2)"
+             the ODB backend's list_source_leaves must NOT be called"
     );
     let names: BTreeSet<String> = report
         .reconstructed
@@ -7787,12 +7786,12 @@ fn fx_registry() -> FileStateStore {
     reg
 }
 
-// ── DLD-006: integrity quarantine (verify / rebuild / prune) ────
+// ── integrity quarantine (verify / rebuild / prune) ────────────
 
 /// Seed a `linked` registry record carrying a STRAY manifest file that does NOT
-/// exist on disk. Today `verify` iterates `record.files` and would read the
-/// absent file, emitting `Missing`; the explicit `if record.linked { continue; }`
-/// guard must short-circuit BEFORE that read. RED until the guard lands.
+/// exist on disk. `verify` iterates `record.files` and would read the absent
+/// file, emitting `Missing`; the explicit `if record.linked { continue; }` guard
+/// must short-circuit BEFORE that read.
 #[test]
 fn verify_skips_linked_record_even_with_stray_manifest_file() {
     let fx = build_sync_fixture();
@@ -8643,7 +8642,7 @@ fn fx_backend() -> GitBackend {
     backend
 }
 
-// ── DLD-002: link-mode guardrails (sync-layer enforcement) ─────
+// ── link-mode guardrails (sync-layer enforcement) ──────────────
 
 /// A source with NO `deploy` line and no target, ready to receive a local
 /// `deploy = "link"` overlay.
@@ -8986,7 +8985,7 @@ fn base_link_over_non_absolute_local_path_emits_no_warning() {
     );
 }
 
-// ── DLD-004: link deployment (atomic symlink, dispatched at deploy) ─
+// ── link deployment (atomic symlink, dispatched at deploy) ─────
 
 /// A base config carrying `source` as a plain copy source (no `deploy`), with
 /// no target. The link + target live only in the local overlay.
@@ -9168,8 +9167,8 @@ fn symlink_failure_warns_skips_and_continues() {
 // Pins the crash-orphan reclaim contract: `.phora-link-*` staging left in the dst
 // dir by a hard-killed run must not wedge a fresh link deploy. link_nonce is a
 // process-global counter (shared across tests), so plant a contiguous span to
-// collide with whatever index this deploy picks; the fix relocates staging under
-// the recovery_sweep-cleared base, making these orphans irrelevant.
+// collide with whatever index this deploy picks; staging lives under the
+// recovery_sweep-cleared base, making these orphans irrelevant.
 #[cfg(unix)]
 #[test]
 fn orphaned_link_staging_does_not_wedge_next_deploy() {
@@ -9216,7 +9215,7 @@ fn stale_link_with_wrong_target_is_repointed() {
     let (base, local) = base_link_overlay_pair("dev-src", fx.src.path(), &td.target_path());
 
     // A wrong-target symlink with no registry record reads Foreign; force overwrites,
-    // exercising the atomic re-point (a Linked record present would be a no-op per DLD-005).
+    // exercising the atomic re-point (a Linked record present would be a no-op).
     let dst = link_dst(&td.target_path(), "dev-src", "editor");
     std::fs::create_dir_all(dst.parent().expect("dst has a parent")).expect("create dst parent");
     let wrong = fx.src.path().join("docs");
@@ -9247,7 +9246,7 @@ fn stale_link_with_wrong_target_is_repointed() {
     );
 }
 
-// ── DLD-007: deploy-mode transitions (link <-> copy) ───────────
+// ── deploy-mode transitions (link <-> copy) ────────────────────
 //
 // Both legs key the SAME source name (`dev-src`) into the SAME registry and one
 // by-source target, so the dst path is identical across runs; only the effective
@@ -9461,7 +9460,7 @@ fn linked_record_over_real_dir_keeps_the_directory_until_forced() {
     assert!(rec.linked, "the re-linked record must remain linked=true");
 }
 
-// ── BUG-MODE-002: transitions must not clobber Modified/Foreign dst ─────
+// ── transitions must not clobber Modified/Foreign dst ──────────────────
 
 #[cfg(unix)]
 #[test]
@@ -9659,7 +9658,7 @@ fn force_still_applies_copy_to_link_transition_over_foreign() {
 /// temp-symlink+rename, minting a NEW inode; a true no-op leaves the SAME symlink
 /// object. Inode stability is the only observable that catches an always-redeploy —
 /// `deploy_link` never exports, so an export count cannot. Guards that the transition
-/// fix does not break the linked no-op (H1 idempotence).
+/// guard does not break the linked no-op (idempotence).
 #[cfg(unix)]
 #[test]
 fn correct_link_resync_is_still_a_noop() {
@@ -10040,7 +10039,7 @@ fn global_protocol_applies_when_source_omits_protocol() {
     drop(ssh_src);
 }
 
-// ── HTP-006: url-source lock + content identity through full sync ──
+// ── url-source lock + content identity through full sync ───────
 
 /// Serves a `.tar.gz` over HTTP at a stable url, handing out one queued body per
 /// connection (last body repeats once the queue drains), so two syncs of the SAME
@@ -10357,9 +10356,9 @@ fn reimport_identical_bytes_does_not_churn() {
     );
 }
 
-// ── PBR-005: lock / digest split (selection-neutral lock; per-binding digest) ──
+// ── lock / digest split (selection-neutral lock; per-binding digest) ──
 
-/// Byte-identical serialized form of a lock — the spec's "byte-identical phora.lock"
+/// Byte-identical serialized form of a lock — a "byte-identical phora.lock"
 /// is observable as identical TOML, since `Lock` is the on-disk artifact.
 fn lock_bytes(lock: &Lock) -> String {
     toml::to_string(lock).expect("lock serializes to toml")
@@ -10435,8 +10434,8 @@ fn two_slice_tar_gz() -> Vec<u8> {
 /// THE SHARP EDGE: a url source's lock `digest` must become SELECTION-NEUTRAL —
 /// the digest of the FULL extracted archive, NOT the include/exclude-filtered subtree.
 /// Two url sources over IDENTICAL bytes but DIFFERENT include scopes must lock the
-/// SAME digest. Today `resolve_sources` feeds the source's include/exclude into
-/// `compute_digest`, so the filtered url digest differs by selection — this is the RED.
+/// SAME digest: `resolve_sources` must not feed the source's include/exclude into
+/// `compute_digest`, or the filtered url digest would differ by selection.
 #[test]
 fn url_source_lock_digest_is_full_archive_regardless_of_selection() {
     let server_a = UrlTarServer::spawn(vec![two_slice_tar_gz()]);
@@ -10450,7 +10449,7 @@ fn url_source_lock_digest_is_full_archive_regardless_of_selection() {
     let td_a = TargetDir::new();
     let td_b = TargetDir::new();
 
-    // Source-level include is the only legal way a url source carries selection today:
+    // Source-level include is the only legal way a url source carries selection:
     // binding-level slices on url sources are rejected (reject_url_slice), source-level is not.
     let cfg_editor = Config::parse(&format!(
         "version = 1\n\n[sources.pkg]\nurl = \"{}\"\ninclude = [\"editor/**\"]\n\n\
@@ -10505,7 +10504,7 @@ fn url_source_lock_digest_is_full_archive_regardless_of_selection() {
 /// A url source carrying a source-level selection is still ONE source with ONE lock
 /// entry whose digest must be the FULL-archive digest — the selection scopes only what
 /// is projected, never the lock. The oracle is the empty-selection digest over the
-/// synthetic commit; today the lock records the include-filtered digest (the RED).
+/// synthetic commit, not the include-filtered digest.
 #[test]
 fn url_source_lock_digest_equals_full_archive_oracle() {
     let server = UrlTarServer::spawn(vec![two_slice_tar_gz()]);
@@ -10616,7 +10615,7 @@ fn bare_binding_lock_is_byte_identical_to_source_only_config() {
     drop(src);
 }
 
-// ── PTV-004+005: lock keyed by (source, resolved commit); per-binding ref ──
+// ── lock keyed by (source, resolved commit); per-binding ref ──────────────
 
 struct VersionedFixture {
     _src: TempDir,
@@ -10889,7 +10888,7 @@ fn bare_config_lock_has_no_ref_discriminator_field() {
     drop(fx);
 }
 
-/// (g) PTV-005: rebuild round-trips BOTH ref splits, selecting the locked entry by
+/// (g) rebuild round-trips BOTH ref splits, selecting the locked entry by
 /// the binding's effective ref (not just by source name).
 #[test]
 fn rebuild_round_trips_both_ref_splits_at_their_own_commits() {
@@ -12351,7 +12350,7 @@ fn render_preview_json_is_valid_json_with_targets_entries_and_collisions() {
     );
 }
 
-// ── preview templating annotation (M004): --files shows deployed name + flag ──
+// ── preview templating annotation: --files shows deployed name + flag ──
 
 #[expect(
     clippy::unwrap_used,
@@ -12843,7 +12842,7 @@ fn project_workspace_aggregates_per_target_warnings() {
     );
 }
 
-// ── hook dispatch (TPH-003): post-commit digest diff + run ─────
+// ── hook dispatch: post-commit digest diff + run ───────────────
 
 /// A target-hook command that appends one marker line to `log` then exits 0.
 /// Shell-quoted so the path may contain tempdir punctuation.
@@ -12980,7 +12979,7 @@ fn recorded_hook(
 }
 
 /// A changing sync fires the target's `on_change` hook exactly once and records
-/// its last-success so the next no-op sync stays quiet (INV-3, success path).
+/// its last-success so the next no-op sync stays quiet (success path).
 #[test]
 fn changing_sync_fires_on_change_hook_once_and_records_success() {
     let fx = build_sync_fixture();
@@ -13012,11 +13011,11 @@ fn changing_sync_fires_on_change_hook_once_and_records_success() {
     assert!(
         id.starts_with("dest#") && recorded_hook(&fx.registry, "dest", &id).is_some(),
         "after the hook exits 0 its last-success digest-set must be recorded under a \
-         command-keyed `dest#<run>` id (INV-4); got {id:?}"
+         command-keyed `dest#<run>` id; got {id:?}"
     );
 }
 
-/// INV-3: a second sync with no digest change runs NO hook and records nothing new.
+/// A second sync with no digest change runs NO hook and records nothing new.
 #[test]
 fn noop_sync_fires_no_hook() {
     let fx = build_sync_fixture();
@@ -13051,13 +13050,13 @@ fn noop_sync_fires_no_hook() {
     assert_eq!(
         log_lines(&log).len(),
         1,
-        "INV-3: a no-op sync (digest-set unchanged since last hook success) must fire NOTHING — \
+        "a no-op sync (digest-set unchanged since last hook success) must fire NOTHING — \
          the log must still hold exactly the one line from the first run"
     );
 }
 
 /// Failure semantics: a non-zero hook makes the sync report failure, leaves the
-/// deployed files intact (INV-2), does NOT record last-success (INV-4), and so the
+/// deployed files intact, does NOT record last-success, and so the
 /// hook re-fires on the next sync even though the digest-set did not change again.
 #[test]
 fn failed_hook_fails_sync_keeps_files_and_refires_next_sync() {
@@ -13088,12 +13087,12 @@ fn failed_hook_fails_sync_keeps_files_and_refires_next_sync() {
     assert_eq!(
         std::fs::read(dst.join("init.lua")).expect("deployed init.lua present"),
         b"-- init\n",
-        "INV-2: a hook failure NEVER rolls back files — the artifact stays deployed"
+        "a hook failure NEVER rolls back files — the artifact stays deployed"
     );
     assert_eq!(
         fx.registry.hook_state("dest").expect("load hook state"),
         vec![],
-        "INV-4: a failed hook must NOT record last-success — with this target's single \
+        "a failed hook must NOT record last-success — with this target's single \
          hook failing, the registry holds NO recorded success under ANY id"
     );
     assert_eq!(
@@ -13116,7 +13115,7 @@ fn failed_hook_fails_sync_keeps_files_and_refires_next_sync() {
     assert_eq!(
         log_lines(&log).len(),
         2,
-        "INV-4 retry-on-next-sync: a hook with no recorded success must re-fire next sync, \
+        "retry-on-next-sync: a hook with no recorded success must re-fire next sync, \
          appending a second line"
     );
 }
@@ -13151,7 +13150,7 @@ fn on_change_hooks_run_in_declaration_order_and_dedupe() {
 
 /// Two hooks sharing one `run` but differing in `shell` are distinct: both
 /// survive dedup (key is `(run, shell)`) and the hook id embeds the shell, so
-/// each records its own last-success slot instead of colliding (INV-4).
+/// each records its own last-success slot instead of colliding.
 #[test]
 fn same_run_different_shell_are_distinct_hooks() {
     let fx = build_sync_fixture();
@@ -13253,7 +13252,7 @@ fn hook_environment_exposes_phora_target_and_changed() {
     );
 }
 
-/// INV-2 ordering: files are durable BEFORE any hook runs. The hook observes the
+/// Ordering: files are durable BEFORE any hook runs. The hook observes the
 /// already-deployed artifact on disk, proving dispatch is strictly post-commit.
 #[test]
 fn hook_runs_strictly_after_files_are_deployed() {
@@ -13284,7 +13283,7 @@ fn hook_runs_strictly_after_files_are_deployed() {
     assert_eq!(
         log_lines(&log),
         vec!["deployed".to_owned()],
-        "INV-2: the hook must see the artifact already on disk — files are durable \
+        "the hook must see the artifact already on disk — files are durable \
          BEFORE any hook is dispatched (strictly post-commit)"
     );
 }
@@ -13334,7 +13333,7 @@ fn global_post_sync_runs_even_on_noop_sync() {
     );
 }
 
-/// D1: a removal-only sync (prune drops an artifact, nothing added) must NOT fire
+/// A removal-only sync (prune drops an artifact, nothing added) must NOT fire
 /// `on_change` — the directional changed set is empty — while the global
 /// `post_sync` escape hatch still runs, since removal reactions are its job.
 #[test]
@@ -13408,34 +13407,34 @@ fn prune_only_sync_skips_on_change_but_runs_post_sync() {
     assert_eq!(
         log_lines(&on_change_log).len(),
         1,
-        "D1: a removal-only sync must NOT fire on_change — the directional changed \
+        "a removal-only sync must NOT fire on_change — the directional changed \
          set is empty, so the log keeps exactly the one line from the first run"
     );
     assert_eq!(
         log_lines(&post_log).len(),
         2,
-        "D1: the global post_sync escape hatch must still run on a removal-only sync"
+        "the global post_sync escape hatch must still run on a removal-only sync"
     );
 }
 
-// ── TPH-009: minijinja render pipeline (Phase 2 core) ──────────
+// ── minijinja render pipeline ──────────────────────────────────
 //
 // Rendering inserts at STAGE time (before per-file hashing + atomic swap):
 //   - a file that `renders()` is fed through minijinja with Config.vars as the
 //     context and deploys under its `.tmpl`-stripped `deployed_name()`;
-//   - the registry manifest hashes the RENDERED bytes (INV-5), so `verify`
+//   - the registry manifest hashes the RENDERED bytes, so `verify`
 //     re-hashing the deployed file matches;
-//   - phora.lock hashes SOURCE bytes, independent of vars (INV-6): two machines
+//   - phora.lock hashes SOURCE bytes, independent of vars: two machines
 //     with different vars produce the same lock entry;
 //   - a render error (undefined var / syntax error) aborts that artifact
 //     PRE-swap: it is not deployed and leaves no record, the run reports
 //     failure, and sibling artifacts still deploy (warn-and-continue model);
-//   - a vars-free, opt-in-free config deploys byte-identically (INV-8);
+//   - a vars-free, opt-in-free config deploys byte-identically;
 //   - two in-artifact files mapping to one deployed name is a clear failure,
 //     never last-writer-wins.
 //
-// Every test drives the observable sync/deploy boundary, robust to how the
-// template_opt_in / vars plumbing lands internally.
+// Every test drives the observable sync/deploy boundary, independent of the
+// internal template_opt_in / vars plumbing.
 
 /// A live `GitBackend` + `FileStateStore` whose backing tempdirs outlive the run,
 /// paired with a source repo. Lets a render test sync end-to-end against real
@@ -13567,7 +13566,7 @@ fn sync_byte_copies_non_template_file_alongside_a_rendered_sibling() {
 
 #[test]
 fn manifest_hashes_rendered_bytes_so_verify_passes_on_rendered_output() {
-    // INV-5: the registry manifest hashes the RENDERED (deployed) bytes. A `verify`
+    // The registry manifest hashes the RENDERED (deployed) bytes. A `verify`
     // pass re-hashes the on-disk deployed file and compares to record.blake3, so a
     // clean verify is the end-to-end proof the manifest hashed rendered bytes.
     let (src, url, head) = build_template_repo();
@@ -13591,7 +13590,7 @@ fn manifest_hashes_rendered_bytes_so_verify_passes_on_rendered_output() {
     let rendered_hash = blake3::hash(b"hello world!\n").to_hex().to_string();
     assert_eq!(
         motd.blake3, rendered_hash,
-        "INV-5: the manifest blake3 for `motd` must hash the RENDERED bytes (hello world!\\n), \
+        "the manifest blake3 for `motd` must hash the RENDERED bytes (hello world!\\n), \
          not the source template bytes; got {}",
         motd.blake3
     );
@@ -13599,7 +13598,7 @@ fn manifest_hashes_rendered_bytes_so_verify_passes_on_rendered_output() {
     let report = crate::sync::verify(&cfg, &h.registry, None, &h.backend).expect("verify runs");
     assert!(
         report.mismatches.is_empty(),
-        "INV-5: verify re-hashes the deployed rendered file and must match the manifest; \
+        "verify re-hashes the deployed rendered file and must match the manifest; \
          mismatches: {:?}",
         report.mismatches
     );
@@ -13607,7 +13606,7 @@ fn manifest_hashes_rendered_bytes_so_verify_passes_on_rendered_output() {
 
 #[test]
 fn lock_hashes_source_bytes_independent_of_vars() {
-    // INV-6: phora.lock hashes SOURCE bytes; rendering must not touch it. Two syncs
+    // phora.lock hashes SOURCE bytes; rendering must not touch it. Two syncs
     // with DIFFERENT vars over the same source/commit must yield the SAME locked
     // digest (and same commit) — the lock is vars-independent.
     let (src_a, url_a, head_a) = build_template_repo();
@@ -13648,7 +13647,7 @@ fn lock_hashes_source_bytes_independent_of_vars() {
     );
     assert_eq!(
         locked_a.digest, locked_b.digest,
-        "INV-6: the lock digest hashes SOURCE bytes and must be IDENTICAL across two syncs whose \
+        "the lock digest hashes SOURCE bytes and must be IDENTICAL across two syncs whose \
          only difference is [vars] (world vs galaxy); rendering must not leak into the lock"
     );
 }
@@ -13776,7 +13775,7 @@ fn render_error_preserves_prior_deployed_content_pre_swap() {
 
 #[test]
 fn feature_free_config_deploys_byte_identically_with_unchanged_lock_and_manifest() {
-    // INV-8: a config using NO vars and NO template opt-in deploys byte-identically
+    // A config using NO vars and NO template opt-in deploys byte-identically
     // to the non-template path. A source whose file simply ENDS in template syntax
     // but is NOT opted in (`template = false` disables even the .tmpl suffix) must
     // be byte-copied verbatim, its name unchanged, and lock/manifest unaffected.
@@ -13805,7 +13804,7 @@ fn feature_free_config_deploys_byte_identically_with_unchanged_lock_and_manifest
     assert_eq!(
         std::fs::read(dst.join("raw.conf")).expect("raw.conf deployed"),
         b"literal {{ greeting }} stays\n",
-        "INV-8: with no vars and no template opt-in, a file containing template-looking syntax \
+        "with no vars and no template opt-in, a file containing template-looking syntax \
          must be byte-copied verbatim, NOT rendered"
     );
     assert!(!out.had_failures, "the feature-free deploy must succeed");
@@ -13814,7 +13813,7 @@ fn feature_free_config_deploys_byte_identically_with_unchanged_lock_and_manifest
     let locked = out.base_lock.find_source("ed").expect("ed locked");
     assert_eq!(
         locked.digest, "blake3:15bd5ad64b9159e3dc1f4352478767ceea090eff38ca6d61d0354c0f0c7fcd18",
-        "INV-8: feature-free lock digest is a fixed source-derived value, independent of compute_digest"
+        "feature-free lock digest is a fixed source-derived value, independent of compute_digest"
     );
 }
 
@@ -13903,7 +13902,7 @@ fn sync_redeploys_when_vars_change_without_new_commit() {
     );
 }
 
-// ── PAR-001: parallel fetch/resolve/digest ─────────────────────
+// ── parallel fetch/resolve/digest ──────────────────────────────
 
 /// `Send + Sync` recording backend for the parallel path: counts fetches per URL
 /// using `Mutex`/`AtomicUsize` (not `Cell`/`RefCell`) so it can be shared across
@@ -13977,7 +13976,7 @@ impl SourceStore for SyncRecordingBackend<'_> {
 }
 
 /// A [`SyncInput`] carrying an explicit `jobs` pool size. Mirrors [`input`] but
-/// sets the PAR-001 `jobs` knob so a test can drive the serial (1) vs parallel (4) paths.
+/// sets the `jobs` knob so a test can drive the serial (1) vs parallel (4) paths.
 fn input_with_jobs(base: &Config, jobs: usize) -> SyncInput<'_> {
     SyncInput {
         base_config: base,
@@ -14011,9 +14010,9 @@ fn config_two_sources_one_url(url: &str, td_a: &Path, td_b: &Path) -> Config {
     Config::parse(&toml).expect("two-source shared-url config parses")
 }
 
-/// PAR-001 dedup-by-URL: two DIFFERENT sources that resolve to the SAME upstream URL
-/// share ONE bare mirror, so the fetch must run AT MOST ONCE for that URL. Today the
-/// dedup is keyed by source name, so this URL is fetched twice (behavioral RED).
+/// Dedup-by-URL: two DIFFERENT sources that resolve to the SAME upstream URL
+/// share ONE bare mirror, so the fetch must run AT MOST ONCE for that URL. A dedup
+/// keyed by source name would fetch this URL twice.
 #[test]
 fn two_sources_sharing_one_url_fetch_the_shared_mirror_once() {
     let fx = build_sync_fixture();
@@ -14133,7 +14132,7 @@ fn config_two_url_sources_one_url(url: &str, td_a: &Path, td_b: &Path) -> Config
     Config::parse(&toml).expect("two url-source shared-url config parses")
 }
 
-/// PAR-001 integrity-pin regression: for URL-mode (HTTP) sources, `fetch` carries a
+/// Integrity-pin regression: for URL-mode (HTTP) sources, `fetch` carries a
 /// PER-SOURCE side effect — it validates that source's declared integrity digest
 /// against the downloaded bytes. So unlike idempotent git mirror sync, fetch must
 /// run for EVERY url-source sharing an upstream url; deduping by normalized url
@@ -14181,7 +14180,7 @@ fn url_sources_sharing_one_url_each_fetch_so_per_source_digest_is_validated() {
     );
 }
 
-/// PAR-001 ordering invariant: the SAME multi-source fixture synced effectively
+/// Ordering invariant: the SAME multi-source fixture synced effectively
 /// serial (jobs=1) and parallel (jobs=4) must produce a BYTE-IDENTICAL base lock
 /// (serialized TOML) AND an identical registry record set (keys, commits, digests).
 /// Parallel completion order must not leak into recorded state.
@@ -14256,7 +14255,7 @@ fn serial_and_parallel_runs_produce_identical_lock_and_registry() {
     drop((src_a, src_b, src_c));
 }
 
-// ── immutable inventory seam (SMR-030) ──────────────────────────
+// ── immutable inventory seam ────────────────────────────────────
 
 #[test]
 fn source_inventory_returns_full_unfiltered_leaf_set() {
@@ -14290,7 +14289,7 @@ fn source_inventory_returns_full_unfiltered_leaf_set() {
     );
 }
 
-// ── sealed offer (D9): recorded-but-no-longer-offered is a hard error ──
+// ── sealed offer: recorded-but-no-longer-offered is a hard error ──
 
 /// Seed a managed registry record for `(dest, source, artifact)` as if a prior sync
 /// deployed it, so a later sync can be made to find it recorded.
@@ -14396,7 +14395,7 @@ fn sealed_offer_take_subsetting_a_leaf_is_allowed_not_a_violation() {
     let in_ = input(&cfg, None, None, None, false);
     sync(&in_, &fx.backend, &fx.registry).expect(
         "a leaf the source still OFFERS but `take` drops must NOT trip the sealed-offer check; \
-         offer-vs-take is the crux — only an un-offered recorded artifact is a D9 violation",
+         offer-vs-take is the crux — only an un-offered recorded artifact violates the sealed offer",
     );
 }
 
@@ -17001,7 +17000,7 @@ mod leaf_granular_deploy_tests {
     }
 }
 
-// CLIFF-ORPHANS-002: registry-driven orphan physical prune
+// Registry-driven orphan physical prune
 
 fn by_source_layout() -> crate::config::LayoutConfig {
     crate::config::LayoutConfig {
@@ -17056,7 +17055,7 @@ fn prune_deletes_orphan_files_using_persisted_deploy_root() {
     assert!(
         !orphan_dst.exists(),
         "prune must physically DELETE the orphan's on-disk file at {} using the persisted \
-         deploy_root; today an out-of-config target skips file deletion and strands the file",
+         deploy_root, so an out-of-config target does not strand the file",
         orphan_dst.display()
     );
     assert!(
@@ -17106,12 +17105,12 @@ fn prune_keeps_orphan_record_when_its_path_overlaps_a_live_destination() {
             .expect("registry read")
             .is_some(),
         "overlap guard skips+keeps: an orphan record whose files overlap a live destination must \
-         be KEPT, not dropped (a dropped-but-file-kept record would leak, per BUG-PRUNE-004)"
+         be KEPT, not dropped (a dropped-but-file-kept record would leak)"
     );
     drop(src);
 }
 
-// ── R6: undecided Conflict at the reconcile-based apply seam ────
+// ── undecided Conflict at the reconcile-based apply seam ────────
 
 /// A `SyncChange::Conflict` reaching `deploy_reconciled_target` with an EMPTY
 /// decision set (preflight skipped) must fail closed with an `unresolved conflict`
@@ -17282,7 +17281,7 @@ fn observe_workspace_full_registry_scan_follows_prune_policy() {
     }
 }
 
-// ── S6: observation producer rejects a duplicate triplet ───────
+// ── observation producer rejects a duplicate triplet ───────────
 
 /// Two projected artifacts colliding on the (target, identity, `published_key`)
 /// triplet must make the observation producer fail closed — never silently

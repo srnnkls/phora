@@ -1,7 +1,6 @@
 //! Binary-level check that a base-defined `deploy = "link"` over an ABSOLUTE local
 //! path surfaces a one-line non-portability warning on stderr while stdout stays
-//! byte-clean of the warning, and that a non-absolute link source warns NOT at all
-//! (LINK-001).
+//! byte-clean of the warning, and that a non-absolute link source warns NOT at all.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -93,11 +93,11 @@ fn commit_repo(dir: &Path, files: &[(&str, &str)], manifest: &str) {
     git(dir, &["commit", "-m", "fixture"]);
 }
 
-fn reject_unknown_field_stub(stderr: &str) {
+fn assert_not_rejected_as_unknown_field(stderr: &str) {
     assert!(
         !stderr.contains("unknown field"),
         "`transitive` sources must be accepted bindings driving real composition, \
-         not rejected by deny_unknown_fields; got a parse stub: {stderr}"
+         not rejected by deny_unknown_fields; got: {stderr}"
     );
 }
 
@@ -176,7 +176,7 @@ fn imported_dep_targets_are_composed_under_the_anchor_path() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "mounting a transitive dep must compose its targets and complete the sync; stderr: {stderr}"
@@ -215,7 +215,7 @@ fn dep_layout_governs_composed_artifacts_not_consumer_anchor_layout() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "composing a dep with its own layout must complete the sync; stderr: {stderr}"
@@ -269,7 +269,7 @@ fn consumer_wins_on_consumer_vs_dep_source_name_collision() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "a consumer-vs-dep name collision must resolve (consumer wins), not abort; stderr: {stderr}"
@@ -330,7 +330,7 @@ fn two_deps_with_same_inner_source_name_do_not_silently_merge() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "two deps with a same-named inner source mount at distinct anchors and must both \
@@ -377,7 +377,7 @@ fn two_dep_targets_composing_to_the_same_destination_is_a_hard_error() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "two composed dep targets landing on the SAME destination path must be a HARD ERROR, \

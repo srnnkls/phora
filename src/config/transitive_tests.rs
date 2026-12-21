@@ -21,7 +21,7 @@ fn source_without_transitive_defaults_to_flat() {
     let source = raw_source("git = \"https://github.com/me/x.git\"\n");
     assert!(
         !source.is_transitive(),
-        "a source with no `transitive` key must keep today's flat behavior (false)"
+        "a source with no `transitive` key must keep the flat behavior (false)"
     );
     assert_eq!(
         source.transitive, None,
@@ -686,7 +686,7 @@ fn a_transitive_binding_inside_an_offered_target_lowers_into_an_import() {
     assert_eq!((imports[0].source(), imports[0].offer()), ("moira", "fas"));
 }
 
-// TDEP-HOOK-GATE-001
+// Dependency manifests: trust-control fields are dropped, per-target hooks admitted as candidates.
 
 const DEP_MANIFEST_WITH_TRUST_AND_HOOKS: &str = r#"
 version = 1

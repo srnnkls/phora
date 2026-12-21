@@ -1,4 +1,4 @@
-//! INV-1: presentation stays at the CLI edge.
+//! Presentation stays at the CLI edge.
 
 use std::path::Path;
 

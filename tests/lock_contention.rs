@@ -1,4 +1,4 @@
-//! LOCK-001: mutating commands wait for a contended project lock up to
+//! Mutating commands wait for a contended project lock up to
 //! `--lock-timeout`, then fail with exit 75; a zero timeout fails fast.
 //!
 //! Contention is real and cross-process: the test flocks the same inode
