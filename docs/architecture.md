@@ -40,6 +40,8 @@ Work that needs the filesystem or the network to decide the target shape does no
 
 Projection performs no I/O; it is a pure calculation of the desired target structure.
 
+Clippy rejects direct I/O calls in `src/projection/`, `src/sync/reconcile.rs` and `src/sync/model.rs`: these modules forbid `disallowed_methods` and `disallowed_types`, and `clippy.toml` lists the filesystem, process, network, git and archive APIs those lints cover. I/O inside a called helper or dependency is not detected.
+
 A projection file imports only:
 
 - its own modules (`self`, `super`, `crate::projection`);

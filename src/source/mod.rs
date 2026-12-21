@@ -1655,7 +1655,7 @@ mod tests {
         );
     }
 
-    // ---- MIRROR-LOCK-001: per-mirror BLOCKING flock around fetch ----
+    // ---- per-mirror blocking flock around fetch ----
 
     use std::sync::mpsc;
     use std::time::Duration;
@@ -2575,7 +2575,7 @@ path = "srnnkls/tropos"
         );
     }
 
-    // ---- import_tree (HTP-004): deterministic synthetic-commit import ----
+    // ---- import_tree: deterministic synthetic-commit import ----
 
     use super::archive::{EntryKind as BlobKind, ExtractedEntry};
 
@@ -3065,7 +3065,7 @@ path = "srnnkls/tropos"
         );
     }
 
-    // ---- HTP-005 B/C: HttpBackend (url source) at the trait level ----
+    // ---- HttpBackend (url source) at the trait level ----
 
     mod http_backend {
         use std::collections::BTreeMap;
@@ -3294,7 +3294,7 @@ path = "srnnkls/tropos"
             );
         }
 
-        // ---- MIRROR-LOCK-002: URL Refresh takes the SAME per-mirror flock ----
+        // ---- URL refresh takes the same per-mirror flock ----
 
         use std::path::PathBuf;
         use std::sync::mpsc;

@@ -62,7 +62,7 @@ fn run(fixture: &Fixture, args: &[&str]) -> Output {
         .expect("phora binary runs")
 }
 
-fn reject_unknown_field_stub(stderr: &str) {
+fn assert_not_rejected_as_unknown_field(stderr: &str) {
     assert!(
         !stderr.contains("unknown field"),
         "`transitive`/`offers` must be accepted wire keys driving real recursion, \
@@ -115,7 +115,7 @@ fn fetch_failure_at_depth_writes_no_lock() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "a transitive fetch failure must fail the sync, got success; stderr: {stderr}"
@@ -146,7 +146,7 @@ fn transitive_source_with_file_url_remote_is_rejected() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "a transitive source using a file:// remote must be rejected unless inside the materialized tree"
@@ -191,7 +191,7 @@ fn transitive_cycle_terminates_via_url_ref_visited_set() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "a 2-node transitive cycle must terminate via the (url, ref) visited-set and complete the sync, got stderr: {stderr}"
@@ -221,7 +221,7 @@ fn local_overlay_can_flip_a_source_to_transitive() {
 
     let control = run(&fixture, &["sync"]);
     let control_stderr = String::from_utf8_lossy(&control.stderr);
-    reject_unknown_field_stub(&control_stderr);
+    assert_not_rejected_as_unknown_field(&control_stderr);
     assert!(
         !control_stderr.contains(TRANSITIVE_DEPTH_MARKER),
         "CONTROL: the base config alone is FLAT (no `transitive`), so it must not recurse into \
@@ -243,7 +243,7 @@ fn local_overlay_can_flip_a_source_to_transitive() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "a phora.local.toml overlay flipping `transitive = true` must drive recursion into the (failing) inner source; stderr: {stderr}"
@@ -284,7 +284,7 @@ fn frozen_refuses_to_fetch_an_unpinned_transitive_manifest() {
 
     let frozen = run(&fixture, &["sync", "--frozen"]);
     let stderr = String::from_utf8_lossy(&frozen.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !frozen.status.success(),
         "--frozen with no lock must refuse to fetch the transitive manifest, got success; stderr: {stderr}"
@@ -353,7 +353,7 @@ fn frozen_refuses_to_fetch_an_unpinned_nested_transitive_manifest() {
 
     let seed = run(&fixture, &["sync"]);
     let seed_stderr = String::from_utf8_lossy(&seed.stderr);
-    reject_unknown_field_stub(&seed_stderr);
+    assert_not_rejected_as_unknown_field(&seed_stderr);
     let lock_path = fixture.cwd.path().join("phora.lock");
     let full_lock = std::fs::read_to_string(&lock_path).unwrap_or_else(|_| {
         panic!("the unfrozen seed run must write a full lock; stderr: {seed_stderr}")
@@ -369,7 +369,7 @@ fn frozen_refuses_to_fetch_an_unpinned_nested_transitive_manifest() {
 
     let frozen = run(&fixture, &["sync", "--frozen"]);
     let stderr = String::from_utf8_lossy(&frozen.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !frozen.status.success(),
         "--frozen must refuse to fetch an UNPINNED nested transitive manifest even when its \
@@ -436,7 +436,7 @@ targets = [\"t\"]
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "a transitive source using a nested flat source with absolute path must be rejected"
@@ -473,7 +473,7 @@ sources = [\"nested_git_abs\"]
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         !out.status.success(),
         "a transitive source using a nested transitive source with absolute git path must be rejected"
@@ -539,7 +539,7 @@ fn drop_first_instance_entry(lock_toml: &str) -> String {
     out
 }
 
-/// Round-trip regression guard (TDEP-LOCK-001 fix2): a REAL unfrozen sync of a depth≥2
+/// Round-trip regression guard: a REAL unfrozen sync of a depth≥2
 /// composed dep must write a lock whose nested node carries `instance = Some(...)`, and
 /// an UNMODIFIED `--frozen` re-run against that lock must SUCCEED at every depth — even
 /// with a validation-only nested transitive source present. Tampering (dropping a nested
@@ -585,7 +585,7 @@ fn unfrozen_sync_locks_nested_instance_and_unmodified_frozen_roundtrips() {
 
     let seed = run(&fixture, &["sync"]);
     let seed_stderr = String::from_utf8_lossy(&seed.stderr);
-    reject_unknown_field_stub(&seed_stderr);
+    assert_not_rejected_as_unknown_field(&seed_stderr);
     assert!(
         seed.status.success(),
         "the unfrozen seed sync of a depth-2 composed dep must succeed; stderr: {seed_stderr}"
@@ -614,7 +614,7 @@ fn unfrozen_sync_locks_nested_instance_and_unmodified_frozen_roundtrips() {
 
     let frozen = run(&fixture, &["sync", "--frozen"]);
     let frozen_stderr = String::from_utf8_lossy(&frozen.stderr);
-    reject_unknown_field_stub(&frozen_stderr);
+    assert_not_rejected_as_unknown_field(&frozen_stderr);
     assert!(
         frozen.status.success(),
         "INVARIANT 2: `sync --frozen` against the UNMODIFIED, freshly-written lock must succeed at \
@@ -641,7 +641,7 @@ fn unfrozen_sync_locks_nested_instance_and_unmodified_frozen_roundtrips() {
 
     let drift = run(&fixture, &["sync", "--frozen"]);
     let drift_stderr = String::from_utf8_lossy(&drift.stderr);
-    reject_unknown_field_stub(&drift_stderr);
+    assert_not_rejected_as_unknown_field(&drift_stderr);
     assert!(
         !drift.status.success(),
         "INVARIANT 3: a dropped nested pin must make `--frozen` hard-error, not silently re-fetch; \
@@ -660,7 +660,7 @@ fn unfrozen_sync_locks_nested_instance_and_unmodified_frozen_roundtrips() {
     );
 }
 
-/// Offline guarantee (TDEP-LOCK-001 fix3): once a lock pins a transitive dep, `--frozen`
+/// Offline guarantee: once a lock pins a transitive dep, `--frozen`
 /// reads its manifest from the mirror at the locked commit and never fetches or re-resolves.
 #[test]
 fn frozen_reads_transitive_manifest_offline_without_fetching() {
@@ -689,7 +689,7 @@ fn frozen_reads_transitive_manifest_offline_without_fetching() {
 
     let seed = run(&fixture, &["sync"]);
     let seed_stderr = String::from_utf8_lossy(&seed.stderr);
-    reject_unknown_field_stub(&seed_stderr);
+    assert_not_rejected_as_unknown_field(&seed_stderr);
     assert!(
         seed.status.success(),
         "the unfrozen seed must populate the mirrors and write a lock; stderr: {seed_stderr}"
@@ -704,7 +704,7 @@ fn frozen_reads_transitive_manifest_offline_without_fetching() {
 
     let frozen = run(&fixture, &["sync", "--frozen"]);
     let frozen_stderr = String::from_utf8_lossy(&frozen.stderr);
-    reject_unknown_field_stub(&frozen_stderr);
+    assert_not_rejected_as_unknown_field(&frozen_stderr);
     assert!(
         frozen.status.success(),
         "--frozen must read the pinned transitive manifest offline from the mirror; with every \
