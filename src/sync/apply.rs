@@ -15,7 +15,7 @@ use super::request::SyncEvents;
 use super::recovery::recovery_sweep;
 
 /// Copy a file from staging to target, preferring reflink, preserving mtime.
-pub fn copy_file(src: &Path, dst: &Path) -> Result<()> {
+fn copy_file(src: &Path, dst: &Path) -> Result<()> {
     if reflink_copy::reflink(src, dst).is_err() {
         std::fs::copy(src, dst).map_err(|e| {
             Error::Projection(format!("copy {} -> {}: {e}", src.display(), dst.display()))
