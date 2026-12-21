@@ -1,11 +1,39 @@
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {
+  ".github/jactionlint.yaml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "self-hosted-runner.labels[=\"mini\"]" = { owned = "0e35b86da19b45127d398a2df0b018e4e8277d948ac61dd23bebc374ce698592" },
+      },
+    },
+    origins = {
+      "self-hosted-runner.labels[=\"mini\"]" = "jactionlint/jactionlint.outputs.\".github/jactionlint.yaml\".self-hosted-runner.labels",
+    },
+    registries = {
+      jactionlint = {
+        registry = "loqui",
+        commit = "c649f89248f097ba8ccf3b8f8fe67e88a1dd9205",
+      },
+    },
+    sources = {
+      "self-hosted-runner.labels[=\"mini\"]" = 'project,
+    },
+    containers = {
+      self-hosted-runner = 'Members,
+      "self-hosted-runner.labels" = 'Set,
+    },
+    adopted = [
+      "self-hosted-runner.labels[=\"mini\"]",
+    ],
+  },
   ".github/settings.yml" = {
     record = {
       scheme = 'meros-1,
       entries = {
         "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
+        rulesets = { owned = "a920e78c0d2a6056500d006a4aa81ede8dda5744d66a8d3b0995b9748e61ca69" },
         version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       },
       containers = [
@@ -15,6 +43,7 @@
     origins = {
       "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.can_approve_pull_request_reviews",
       "actions.default_workflow_permissions" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.default_workflow_permissions",
+      rulesets = "gh-settings/gh-settings.outputs.\".github/settings.yml\".rulesets",
       version = "gh-settings/gh-settings.outputs.\".github/settings.yml\".version",
     },
     registries = {
@@ -26,6 +55,9 @@
     containers = {
       actions = 'Members,
     },
+    adopted = [
+      "rulesets",
+    ],
     created = true,
   },
   ".github/workflows/ci.yml" = {
@@ -38,6 +70,7 @@
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
         "jobs.gate.steps" = { owned = "87146dc7cace63275d1543636047b1d2215a981ab363c9f1b890c3b2c743df0c" },
+        "jobs.gate.strategy" = { owned = "374cdd68982bd66d31a13c4a339c6e2ed382affc8dab5c95ccdf65ad1e418890" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
         on = { owned = "8a324c0626f6d862860cca96e075031faea73ddbc51d230f2c6ea2d54088c164" },
@@ -75,6 +108,7 @@
       "jobs.gate.env.MISE_LOCKED_SCOPES" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.env.MISE_LOCKED_SCOPES",
       "jobs.gate.runs-on" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
       "jobs.gate.steps" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
+      "jobs.gate.strategy" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
       "jobs.gate.timeout-minutes" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.timeout-minutes",
       name = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".name",
       on = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".on",
@@ -88,6 +122,7 @@
     },
     sources = {
       "jobs.gate.steps" = 'project,
+      "jobs.gate.strategy" = 'project,
     },
     containers = {
       concurrency = 'Members,
@@ -96,6 +131,22 @@
       "jobs.gate.env" = 'Members,
       "jobs.loqui-gate" = 'Members,
       permissions = 'Members,
+    },
+    adopted = [
+      "jobs.gate.strategy",
+    ],
+  },
+  "hk.pkl" = {
+    registries = {
+      hk = {
+        registry = "loqui",
+        commit = "c649f89248f097ba8ccf3b8f8fe67e88a1dd9205",
+      },
+    },
+    text = {
+      hash = "baf7e15b81be22642423c53e2cda577703e480cc622815f43ebe88cc8a156539",
+      origin = "hk/hk.outputs.\"hk.pkl\"",
+      source = 'project,
     },
   },
   "mise.toml" = {

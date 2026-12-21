@@ -147,7 +147,7 @@ local data = ###"""
       ]
     },
     "test": {
-      "check": "cargo test",
+      "check": "cargo nextest run && cargo test --doc",
       "glob": [
         "src/**/*.rs",
         "tests/**/*.rs",
