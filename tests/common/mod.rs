@@ -63,14 +63,22 @@ pub fn run_git(directory: &Path, args: &[&str]) {
     );
 }
 
+/// The phora binary with home, cache, state, and git's user config under `root`, never the user's.
+pub fn phora_command(root: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_phora"));
+    command
+        .env("HOME", root.join("home"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_CONFIG_HOME", root.join("config"));
+    command
+}
+
 /// Runs the phora binary in `directory`, with home, cache, and state under it.
 pub fn run_phora(directory: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_phora"))
+    phora_command(directory)
         .current_dir(directory)
         .args(args)
-        .env("HOME", directory.join("home"))
-        .env("XDG_CACHE_HOME", directory.join("cache"))
-        .env("XDG_STATE_HOME", directory.join("state"))
         .output()
         .expect("run phora")
 }

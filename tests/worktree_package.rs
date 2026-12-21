@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use tempfile::TempDir;
 mod common;
 
@@ -117,10 +117,9 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_phora"))
+        common::phora_command(self.root.path())
             .args(args)
             .current_dir(&self.project)
-            .env("HOME", self.root.path().join("home"))
             .env("GIT_CONFIG_GLOBAL", self.root.path().join("gitconfig"))
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .output()
