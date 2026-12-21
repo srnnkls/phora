@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/srnnkls/phora/compare/v0.7.0...v0.8.0) - 2026-12-21
+
+### Bug Fixes
+
+- Compile and lint clean on Windows, and check the Windows build in CI ([#52](https://github.com/srnnkls/phora/pull/52))
+- *(cli)* Declare a plain https download as a url source on add ([#142](https://github.com/srnnkls/phora/pull/142))
+- Allow `take` on url sources; remove old copies after a layout or path change ([#141](https://github.com/srnnkls/phora/pull/141))
+- *(sync)* Apply selection and history edits, judge dropped links, keep link sources out of the lock ([#168](https://github.com/srnnkls/phora/pull/168))
+
+### Performance
+
+- *(source)* Reuse blob ids of unchanged worktree files on capture ([#135](https://github.com/srnnkls/phora/pull/135))
+
+### Documentation
+
+- Rewrite README, REFERENCE, GUIDE and USE-CASES against main ([#67](https://github.com/srnnkls/phora/pull/67))
+
+[0.8.0]: https://github.com/srnnkls/phora/compare/v0.7.0...v0.8.0
+
+
 ## [0.7.0](https://github.com/srnnkls/phora/compare/v0.6.1...v0.7.0) - 2026-12-17
 
 ### Bug Fixes
