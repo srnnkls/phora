@@ -387,8 +387,8 @@ source.
 
 - `root`, `include` and `exclude` belong to the source. A binding that sets them
   is an error that points you at `[sources.<name>]`.
-- A binding to a URL source cannot set `take`, `template` or a ref. Shape the
-  download with the source's `include` and `exclude` instead.
+- A binding to a URL source cannot set `template` or a ref. Its `take` picks an
+  archive's files or renames a single download.
 - A binding to a link source cannot set a ref.
 - A binding sets at most one ref.
 - A source no target or build references never deploys. `sync` and `preview`

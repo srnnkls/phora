@@ -369,9 +369,16 @@ URL forms:
 | `gitlab:owner/repo` | that forge's `host` and `repo` |
 | `gitlab.com/owner/repo` | the forge whose domain matches, and `repo` |
 | `https://…`, `http://…`, `ssh://…` | `git`, with `.git` appended |
+| an `https://…` URL that serves no git repository | `url` |
 | `…/owner/repo/tree/<ref>/<path>` | `git`, plus `branch = "<ref>"` and `root = "<path>"` |
 | `git@host:path` | `git`, as written |
 | an existing directory or absolute path | `path`, made absolute and canonical |
+
+An https URL is a git remote by shape when it has a `.git` repository segment, a built-in or
+configured forge's `owner/repo`, or a `…/tree/<ref>` path. Any other is checked with one git
+smart-HTTP discovery request (`<url>/info/refs?service=git-upload-pack`): an upload-pack
+advertisement or a `401` keeps it a git remote, anything else declares a `url` source. When no
+server answers, `add` notes it and keeps the git remote.
 
 In the shorthand forms, segments after `owner/repo` become `root`; a deeper repository path belongs
 in the config's `repo` key.
@@ -964,7 +971,8 @@ replace a directory symlink are written to a real directory in its place, never 
 
 Restrictions:
 
-- A `url` source binding accepts only `source` and `collapse`.
+- A `url` source binding rejects `branch`, `tag`, `rev` and `template`. Its `take` subsets an
+  archive's files or renames a single download: `paper = { take = [{ "2402.01030v4.pdf" = "code-act.pdf" }] }`.
 - A `link` source binding rejects `branch`, `tag` and `rev`.
 - A transitive source binding rejects `template` and `history`; `offer` is rejected on any other.
 - A `self` binding takes only `offer`, `take` and `collapse`.
@@ -1011,6 +1019,10 @@ path = "~/.policies"
 sources = ["loqui"]
 layout = { type = "prefixed", separator = "/" }
 ```
+
+Changing a target's `layout` or `path` moves its artifacts: the next `phora sync` deploys each at
+its new destination and removes the files it deployed at the previous one, without `--prune`. A
+previous copy modified since deploy stays where it was, with a warning.
 
 ### hooks
 
