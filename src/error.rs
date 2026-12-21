@@ -21,7 +21,7 @@ pub enum Error {
 
     #[error("config error: transitive source `{name}` at depth {depth}: {source}")]
     TransitiveSource {
-        name: String,
+        name: Box<str>,
         depth: usize,
         #[source]
         source: SourceError,

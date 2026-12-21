@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::str::FromStr as _;
 
+#[cfg(unix)]
+use phora::source::SourceInventory;
 use phora::source::SourceName;
 use phora::source::{
     GitBackend, HttpBackend, ResolvePolicy, ResolveRequest, ResolvedRevision, ResolvedSource,
     RevisionSpec, SnapshotId, SourceDirectoryEntryKind, SourceEntry, SourceEntryKind,
-    SourceIdentity, SourceInventory, SourceLocation, SourcePath, SourceStore, SourceTimestamp,
-    capture_worktree,
+    SourceIdentity, SourceLocation, SourcePath, SourceStore, SourceTimestamp, capture_worktree,
 };
 use tempfile::TempDir;
 
@@ -108,6 +109,7 @@ fn line_diff(old: &str, new: &str) -> String {
     diff
 }
 
+#[cfg(unix)]
 fn current_head() -> Option<String> {
     let out = common::fixture_git()
         .args(["rev-parse", "HEAD"])
@@ -120,6 +122,7 @@ fn current_head() -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+#[cfg(unix)]
 fn tracked_worktree_is_dirty() -> Option<String> {
     let out = common::fixture_git()
         .args(["status", "--porcelain", "--untracked-files=no"])
@@ -133,6 +136,7 @@ fn tracked_worktree_is_dirty() -> Option<String> {
     (!dirty.is_empty()).then_some(dirty)
 }
 
+#[cfg(unix)]
 fn regenerate_golden(path: &Path, actual: &str) {
     assert!(
         std::env::var_os("CI").is_none(),
@@ -162,6 +166,7 @@ fn regenerate_golden(path: &Path, actual: &str) {
     std::fs::write(path, actual).expect("write golden fixture");
 }
 
+#[cfg(unix)]
 fn assert_golden(name: &str, actual: &str) {
     let path = golden_dir().join(name);
     if let Some(val) = std::env::var_os("PHORA_UPDATE_GOLDEN") {
@@ -281,6 +286,7 @@ fn worktree_digest(snapshot: &SnapshotId) -> String {
     }
 }
 
+#[cfg(unix)]
 fn render_inventory(inventory: &SourceInventory) -> String {
     let mut doc = String::new();
     for entry in &inventory.entries {
@@ -953,6 +959,7 @@ fn link_config(src: &Path) -> String {
     )
 }
 
+#[cfg(unix)]
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let path = entry.path();

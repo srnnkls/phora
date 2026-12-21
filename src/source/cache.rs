@@ -295,6 +295,10 @@ pub(super) fn exchange_paths(new: &Path, dst: &Path) -> std::io::Result<bool> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "matches the fallible exchange on macOS and Linux"
+)]
 pub(super) fn exchange_paths(_new: &Path, _dst: &Path) -> std::io::Result<bool> {
     Ok(false)
 }

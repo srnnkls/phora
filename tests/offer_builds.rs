@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};

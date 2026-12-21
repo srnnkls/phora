@@ -2,7 +2,6 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -54,7 +53,7 @@ impl From<&NormalPath> for PathWire {
         let os = path.as_path().as_os_str();
         os.to_str().map_or_else(
             || Self::Bytes {
-                hex: os.as_bytes().iter().fold(String::new(), |mut hex, byte| {
+                hex: os_bytes(os).iter().fold(String::new(), |mut hex, byte| {
                     let _ = write!(hex, "{byte:02x}");
                     hex
                 }),
@@ -70,10 +69,43 @@ impl TryFrom<PathWire> for NormalPath {
     fn try_from(wire: PathWire) -> Result<Self, Self::Error> {
         let path = match wire {
             PathWire::Utf8(text) => PathBuf::from(text),
-            PathWire::Bytes { hex } => PathBuf::from(OsString::from_vec(decode_hex(&hex)?)),
+            PathWire::Bytes { hex } => PathBuf::from(os_from_bytes(&decode_hex(&hex)?)?),
         };
         Self::lexical(&path).ok_or(WireDefect::NotAbsolute)
     }
+}
+
+#[cfg(unix)]
+fn os_bytes(os: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    os.as_bytes().to_vec()
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Windows form rejects an odd byte count"
+)]
+fn os_from_bytes(bytes: &[u8]) -> Result<OsString, WireDefect> {
+    use std::os::unix::ffi::OsStrExt as _;
+    Ok(std::ffi::OsStr::from_bytes(bytes).to_owned())
+}
+
+/// UTF-16LE code units, which hold the unpaired surrogates UTF-8 cannot.
+#[cfg(windows)]
+fn os_bytes(os: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt as _;
+    os.encode_wide().flat_map(u16::to_le_bytes).collect()
+}
+
+#[cfg(windows)]
+fn os_from_bytes(bytes: &[u8]) -> Result<OsString, WireDefect> {
+    use std::os::windows::ffi::OsStringExt as _;
+    let (pairs, []) = bytes.as_chunks::<2>() else {
+        return Err(WireDefect::BadHex);
+    };
+    let wide: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+    Ok(OsString::from_wide(&wide))
 }
 
 fn decode_hex(hex: &str) -> Result<Vec<u8>, WireDefect> {

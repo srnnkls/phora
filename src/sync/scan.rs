@@ -93,6 +93,7 @@ pub(crate) fn mtime_secs(meta: &std::fs::Metadata, path: &Path) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
@@ -135,6 +136,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn soft_scan_reports_symlink_without_error_and_excludes_it_from_files() {
         let dir = TempDir::new().expect("tempdir");
@@ -160,6 +162,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn strict_scan_errors_on_disallowed_symlink() {
         let dir = TempDir::new().expect("tempdir");
@@ -179,6 +182,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn strict_scan_records_an_allowed_symlink_so_it_survives_the_copy_fallback() {
         let dir = TempDir::new().expect("tempdir");

@@ -384,6 +384,10 @@ fn set_executable(file: &std::fs::File) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "matches the fallible permission update on Unix"
+)]
 fn set_executable(_file: &std::fs::File) -> std::io::Result<()> {
     Ok(())
 }
@@ -555,7 +559,9 @@ mod tests {
     const EDITOR_OPTS_CONTENT: &[u8] = b"-- nested opts\nreturn {}\n";
     const EDITOR_RUN_CONTENT: &[u8] = b"#!/bin/sh\necho run\n";
     const EDITOR_NOTES_CONTENT: &[u8] = b"scratch notes, excluded by **/*.bak\n";
+    #[cfg(unix)]
     const LINK_NAME: &str = "link";
+    #[cfg(unix)]
     const LINK_TARGET: &str = "init.lua";
 
     struct ExportFixture {
@@ -688,17 +694,24 @@ mod tests {
             &["update-index", "--chmod=+x", "editor/bin/run.sh"],
         );
 
-        std::os::unix::fs::symlink(LINK_TARGET, linky.join(LINK_NAME)).unwrap();
-        run_git(src_path, &["add", "linky/link"]);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(LINK_TARGET, linky.join(LINK_NAME)).unwrap();
+            run_git(src_path, &["add", "linky/link"]);
+        }
 
         let commit = commit_export_repo(src_path);
 
-        let link_mode =
-            String::from_utf8(run_git(src_path, &["ls-files", "-s", "linky/link"]).stdout).unwrap();
-        assert!(
-            link_mode.starts_with("120000"),
-            "linky/link must be committed as a git symlink (120000), got: {link_mode}"
-        );
+        #[cfg(unix)]
+        {
+            let link_mode =
+                String::from_utf8(run_git(src_path, &["ls-files", "-s", "linky/link"]).stdout)
+                    .unwrap();
+            assert!(
+                link_mode.starts_with("120000"),
+                "linky/link must be committed as a git symlink (120000), got: {link_mode}"
+            );
+        }
         let run_mode =
             String::from_utf8(run_git(src_path, &["ls-files", "-s", "editor/bin/run.sh"]).stdout)
                 .unwrap();
@@ -726,6 +739,7 @@ mod tests {
         export_fixture_from(src, commit)
     }
 
+    #[cfg(unix)]
     #[expect(
         clippy::unwrap_used,
         reason = "fixture setup fails loudly; git CLI is assumed present"
@@ -876,6 +890,7 @@ mod tests {
     }
 
     /// The `linky` artifact's blob and symlink leaves, mapped to dir-relative dests.
+    #[cfg(unix)]
     fn linky_leaves() -> Vec<ProjectedLeaf> {
         vec![
             leaf("linky/init.lua", "init.lua"),
@@ -893,6 +908,7 @@ mod tests {
         cloned
     }
 
+    #[cfg(unix)]
     fn store_objects(store: &Path) -> Vec<PathBuf> {
         std::fs::read_dir(store)
             .expect("read store")
@@ -907,6 +923,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn content_store_serves_every_staging_from_one_object_per_blob() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1287,6 +1304,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn export_rejects_symlink_when_policy_disallows() {
         let fixture = build_export_fixture();
@@ -1478,6 +1496,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn export_rejects_symlink_colliding_with_rendered_deployed_name() {
         let fixture = build_symlink_template_collision_fixture();
