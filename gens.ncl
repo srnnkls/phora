@@ -21,7 +21,7 @@ let loqui = import loqui in
         arch = { glob = ["src/**/*.rs", "scripts/arch-check.sh"], check = "./scripts/arch-check.sh ." },
       },
       heavy = {
-        test = { glob = rust_glob, check = "cargo test" },
+        test = { glob = rust_glob, check = "cargo nextest run && cargo test --doc" },
         integration = {
           glob = ["src/**/*.rs", "tests/scrut/*.md", "tests/scrut/fixture", "Cargo.toml", "Cargo.lock"],
           check = "mise run test-integration",
