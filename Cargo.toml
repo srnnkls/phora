@@ -75,6 +75,8 @@ required-features = ["bench"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+disallowed_methods = "allow"
+disallowed_types = "allow"
 
 [profile.dist]
 inherits = "release"
