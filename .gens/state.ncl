@@ -6,6 +6,7 @@
       entries = {
         "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
+        rulesets = { owned = "a63e0b610d2abd3dc31407ac5ea8060981db7d10238b9e550bbe32a5fb27568c" },
         version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       },
       containers = [
@@ -15,6 +16,7 @@
     origins = {
       "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.can_approve_pull_request_reviews",
       "actions.default_workflow_permissions" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.default_workflow_permissions",
+      rulesets = "gh-settings/gh-settings.outputs.\".github/settings.yml\".rulesets",
       version = "gh-settings/gh-settings.outputs.\".github/settings.yml\".version",
     },
     registries = {
@@ -38,6 +40,7 @@
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
         "jobs.gate.steps" = { owned = "87146dc7cace63275d1543636047b1d2215a981ab363c9f1b890c3b2c743df0c" },
+        "jobs.gate.strategy" = { owned = "d1f762664e38c7550a50c49a164e7693608568e9be0acc7e4652134fe00a3243" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
         on = { owned = "8a324c0626f6d862860cca96e075031faea73ddbc51d230f2c6ea2d54088c164" },
@@ -75,6 +78,7 @@
       "jobs.gate.env.MISE_LOCKED_SCOPES" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.env.MISE_LOCKED_SCOPES",
       "jobs.gate.runs-on" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
       "jobs.gate.steps" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
+      "jobs.gate.strategy" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
       "jobs.gate.timeout-minutes" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.timeout-minutes",
       name = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".name",
       on = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".on",
@@ -96,6 +100,20 @@
       "jobs.gate.env" = 'Members,
       "jobs.loqui-gate" = 'Members,
       permissions = 'Members,
+    },
+  },
+  "hk.pkl" = {
+    registries = {
+      hk = {
+        registry = "loqui",
+        commit = "c649f89248f097ba8ccf3b8f8fe67e88a1dd9205",
+      },
+    },
+    text = {
+      hash = "87959378e15d0ab738935e7c0c1d12db2549e22309b9360c7955944c01814f5b",
+      adopted = true,
+      origin = "hk/hk.outputs.\"hk.pkl\"",
+      source = 'project,
     },
   },
   "mise.toml" = {
