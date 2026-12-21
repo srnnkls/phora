@@ -37,8 +37,7 @@ fn capture_worktree_at(
     std::fs::create_dir_all(git_dir)
         .map_err(|e| SourceError::Source(format!("create cache dir for {source}: {e}")))?;
     let cache_rel = contained_cache_rel(&root, git_dir);
-    let head = read_local_head(&root.to_string_lossy())
-        .map_err(|e| SourceError::Source(format!("read head of {source}: {e}")))?;
+    let head = read_local_head(&root.to_string_lossy());
     let url = root.to_string_lossy().into_owned();
     let _lock = lock_mirror(git_dir, source, &url)?;
     let mirror = mirror_path(git_dir, &url);
@@ -278,13 +277,13 @@ fn is_executable(_meta: &std::fs::Metadata) -> bool {
 
 /// HEAD of a local working-tree repo; a non-repo or unborn HEAD yields the
 /// `"link"` sentinel, since link mode must tolerate a plain directory.
-pub fn read_local_head(path: &str) -> crate::error::Result<String> {
+fn read_local_head(path: &str) -> String {
     let Ok(repo) = gix::open(path) else {
-        return Ok("link".to_owned());
+        return "link".to_owned();
     };
     match repo.head_id() {
-        Ok(id) => Ok(id.to_hex().to_string()),
-        Err(_) => Ok("link".to_owned()),
+        Ok(id) => id.to_hex().to_string(),
+        Err(_) => "link".to_owned(),
     }
 }
 
