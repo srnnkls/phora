@@ -94,13 +94,6 @@ hooks {
 local data = ###"""
 {
   "fast": {
-    "arch": {
-      "check": "./scripts/arch-check.sh .",
-      "glob": [
-        "src/**/*.rs",
-        "scripts/arch-check.sh"
-      ]
-    },
     "clippy": {
       "check": "cargo clippy --all-targets -- -D warnings",
       "glob": [

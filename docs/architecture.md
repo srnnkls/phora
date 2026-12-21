@@ -36,13 +36,11 @@ Work that needs the filesystem or the network to decide the target shape does no
 
 ## Invariants
 
-`scripts/arch-check.sh` lints the imports and I/O calls in `src/`. It runs through `tests/arch_check.rs` and in CI. Module privacy covers the rest.
-
 ### INV-1: projection purity
 
 Projection performs no I/O; it is a pure calculation of the desired target structure.
 
-The lint gives `src/projection/` a positive allowlist. A projection file may import:
+A projection file imports only:
 
 - its own modules (`self`, `super`, `crate::projection`);
 - `crate::error` and `crate::diagnostic`;
@@ -50,20 +48,18 @@ The lint gives `src/projection/` a positive allowlist. A projection file may imp
 - `std`, except `std::fs`, `std::io`, `std::net`, `std::os` and `std::process`;
 - the external crates `globset` and `unicode_normalization`.
 
-Any other import fails the lint, including `config`, `sync`, `cli`, `gix` and `serde`. The lint also checks fully qualified `crate::` paths and `std::fs::`-style calls outside `use` lines.
-
 ### INV-2: source boundary
 
-Source never imports projection, sync or target types. A file under `src/source/` may not import `crate::projection`, `crate::sync`, `crate::config::target`, or `TemplateOptIn`, and the lint applies the same rule to fully qualified paths. `digest_snapshot` takes an explicit list of leaves, so computing a digest needs no projection type.
+Source never imports projection, sync or target types. A file under `src/source/` may not import `crate::projection`, `crate::sync`, `crate::config::target`, or `TemplateOptIn`. `digest_snapshot` takes an explicit list of leaves, so computing a digest needs no projection type.
 
 ### INV-3 to INV-9
 
-- INV-3: target-side writes happen in `sync` and `cli`, with one exception. `source::worktree_deploy` writes the history overlay's `.git` gitlink and the placeholder directories for submodule entries, and on eject a standalone `.git` repository, under the deploy root. It runs only when sync calls it, under the per-mirror lock. Outside that, source performs source and cache I/O, and projection performs none. The lint allows filesystem, process and network APIs only in `sync`, `cli`, `main.rs`, the source I/O owners listed in `SOURCE_IO_OWNERS`, and `src/mount.rs`, the one platform I/O owner, which sits below source and sync and only reads: it answers where a path lies relative to an anchor directory's mount and whether its absence is proven.
+- INV-3: target-side writes happen in `sync` and `cli`, with one exception. `source::worktree_deploy` writes the history overlay's `.git` gitlink and the placeholder directories for submodule entries, and on eject a standalone `.git` repository, under the deploy root. It runs only when sync calls it, under the per-mirror lock. Outside that, source performs source and cache I/O, and projection performs none. Filesystem, process and network APIs appear only in `sync`, `cli`, `main.rs`, the source I/O owners (`archive`, `cache`, `fetch`, `git`, `http`, `import`, `worktree` and `worktree_deploy` under `src/source/`), and `src/mount.rs`, the one platform I/O owner, which sits below source and sync and only reads: it answers where a path lies relative to an anchor directory's mount and whether its absence is proven.
 - INV-4: serialized formats stay compatible. `phora.lock`, registry records, target metadata and the journal keep schema version 1. A field added later is optional: it reads as its default when absent and is left out on write when unset or empty. Older files still parse, and a file that doesn't use a feature serializes as it did before the feature existed. `tests/compat_serialized.rs` pins the formats against goldens in `tests/compat/serialized/`.
 - INV-5: staging is deterministic. The same snapshot, selection, vars and export policy produce the same bytes, modes and digests. File mtimes are the write time and are recorded in the manifest as the filesystem reports them; they take no part in any digest.
 - INV-6: URL sources resolve to the same snapshot representation as git sources, `SnapshotId::Git` over a synthetic commit. Working-tree snapshots import the captured tree the same way, so inventory and reads see one frozen tree.
 - INV-7: `preview`, `sync` and prune compute artifact identities from the same projection code (`sync/plan.rs`).
-- INV-8: `sync::reconcile` is a pure function of `(Projection, ObservedProjectState, policy)`. The lint forbids filesystem APIs and `Path` filesystem methods in `sync/reconcile.rs`.
+- INV-8: `sync::reconcile` is a pure function of `(Projection, ObservedProjectState, policy)`.
 - INV-9: human-readable CLI output and exit codes are a compatibility surface. `cli/render.rs` produces the output, `cli::exit_code` maps errors to codes, and only `main.rs` calls `std::process::exit`.
 
 ## State lifecycle

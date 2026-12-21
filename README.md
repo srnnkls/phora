@@ -219,7 +219,6 @@ Where the code lives:
 - `src/lock.rs`, `src/paths.rs`, `src/digest.rs`, `src/diagnostic.rs`, `src/mount.rs`,
   `src/error.rs`: lock files, cache and state roots, URL integrity digests, selection diagnostics,
   mount and deletion proofs for state roots, the error type.
-- `scripts/arch-check.sh`: the import and I/O lint.
 
 The `trace` cargo feature prints timing spans for the fetch and resolve path to stderr:
 

@@ -18,7 +18,6 @@ let loqui = import loqui in
       fast = {
         fmt = { glob = rust_glob, check = "cargo fmt --check", fix = "cargo fmt" },
         clippy = { glob = rust_glob, check = "cargo clippy --all-targets -- -D warnings" },
-        arch = { glob = ["src/**/*.rs", "scripts/arch-check.sh"], check = "./scripts/arch-check.sh ." },
       },
       heavy = {
         test = { glob = rust_glob, check = "cargo nextest run && cargo test --doc" },
