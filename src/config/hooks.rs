@@ -330,7 +330,7 @@ mod tests {
         }
     }
 
-    // TDEP-HOOK-TRUST-001 R5: preimage binds run + shell + kind + resolved commit SHA.
+    // The preimage binds run + shell + kind + resolved commit SHA.
 
     #[test]
     fn hook_preimage_is_a_blake3_hex_string() {
@@ -363,7 +363,7 @@ mod tests {
         let at_b = hook_preimage(&cmd("./install.sh", None), "on_change", "commit_b");
         assert_ne!(
             at_a, at_b,
-            "AC1: the preimage must bind the dep's RESOLVED COMMIT SHA — an identical hook command \
+            "the preimage must bind the dep's RESOLVED COMMIT SHA — an identical hook command \
              at a different commit must produce a DIFFERENT preimage, forcing a re-prompt even when \
              the export set is unchanged"
         );
@@ -379,7 +379,7 @@ mod tests {
         );
         assert_ne!(
             sh, bash,
-            "AC2: swapping the shell (sh -c -> bash -c) must change the preimage, re-prompting"
+            "swapping the shell (sh -c -> bash -c) must change the preimage, re-prompting"
         );
     }
 
@@ -404,12 +404,11 @@ mod tests {
         let two = hook_preimage(&cmd("./other.sh", None), "on_change", "commit_a");
         assert_ne!(
             one, two,
-            "AC3: changing the hook `run` string must change the preimage, re-prompting"
+            "changing the hook `run` string must change the preimage, re-prompting"
         );
     }
 
-    // TDEP-HOOK-TRUST-001 AC7: a malformed dep hooks sub-table must surface a diagnostic,
-    // not silently drop (today admit_transitive_hooks returns empty with no signal).
+    // A malformed dep hooks sub-table must surface a diagnostic, not be silently dropped.
 
     #[test]
     fn malformed_dep_hooks_subtable_surfaces_a_diagnostic_instead_of_silent_drop() {
@@ -427,7 +426,7 @@ mod tests {
         );
         assert!(
             !diagnostics.is_empty(),
-            "AC7: a `[targets.editor.hooks]` sub-table that fails to deserialize as TargetHooks \
+            "a `[targets.editor.hooks]` sub-table that fails to deserialize as TargetHooks \
              must surface a diagnostic, not be silently dropped"
         );
         assert!(
@@ -436,14 +435,14 @@ mod tests {
         );
     }
 
-    // HOOK-EXEC-001: shell-free argv form `{ cmd = [...] }` deserialization + validation.
+    // Shell-free argv form `{ cmd = [...] }` deserialization + validation.
 
     #[test]
     fn cmd_table_parses_as_an_exec_hook() {
         let parsed = toml::from_str::<TargetHooks>("on_change = { cmd = [\"echo\", \"hi\"] }");
         let hooks = parsed.expect(
-            "HOOK-EXEC-001: a `{ cmd = [...] }` table must deserialize into the Exec variant; today \
-             deny_unknown_fields on HookTable rejects `cmd` before any branching",
+            "a `{ cmd = [...] }` table must deserialize into the Exec \
+             variant",
         );
         let commands = hooks
             .on_change
@@ -455,7 +454,7 @@ mod tests {
         );
         assert!(
             matches!(&commands[0], HookCommand::Exec { cmd } if cmd.as_slice() == ["echo", "hi"]),
-            "HOOK-EXEC-001: `{{ cmd = [...] }}` must parse into the Exec variant carrying the exact \
+            "`{{ cmd = [...] }}` must parse into the Exec variant carrying the exact \
              argv in order, not a shell command; got {:?}",
             commands[0]
         );
@@ -467,7 +466,7 @@ mod tests {
             "on_change = [{ cmd = [\"a\"] }, { cmd = [\"b\", \"c\"] }]",
         );
         let hooks = parsed.expect(
-            "HOOK-EXEC-001: an array of `{ cmd = [...] }` tables must deserialize (array-of-either \
+            "an array of `{ cmd = [...] }` tables must deserialize (array-of-either \
              back-compat extends to the exec form)",
         );
         let commands = hooks.on_change.expect("array must yield commands");
@@ -478,13 +477,13 @@ mod tests {
         );
         assert!(
             matches!(&commands[0], HookCommand::Exec { cmd } if cmd.as_slice() == ["a"]),
-            "HOOK-EXEC-001: the first array entry must parse into the Exec variant with argv \
+            "the first array entry must parse into the Exec variant with argv \
              [\"a\"], not a shell command; got {:?}",
             commands[0]
         );
         assert!(
             matches!(&commands[1], HookCommand::Exec { cmd } if cmd.as_slice() == ["b", "c"]),
-            "HOOK-EXEC-001: the second array entry must parse into the Exec variant with the exact \
+            "the second array entry must parse into the Exec variant with the exact \
              argv [\"b\", \"c\"] in order, not a shell command; got {:?}",
             commands[1]
         );
@@ -499,7 +498,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("both"),
-            "HOOK-EXEC-001: a hook giving BOTH `run` and `cmd` must fail with a descriptive \
+            "a hook giving BOTH `run` and `cmd` must fail with a descriptive \
              combination error naming the conflict, not the generic `unknown field` rejection; \
              got: {err}"
         );
@@ -517,7 +516,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("shell") && (msg.contains("cmd") || msg.contains("exec")),
-            "HOOK-EXEC-001: pairing `cmd` with `shell` must fail with an error naming the conflict \
+            "pairing `cmd` with `shell` must fail with an error naming the conflict \
              (`shell` plus `cmd`/`exec`), not silently route to Exec and drop `shell`; got: {err}"
         );
     }
@@ -529,7 +528,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("cmd"),
-            "HOOK-EXEC-001: a hook giving NEITHER `run` nor `cmd` must fail with an error naming \
+            "a hook giving NEITHER `run` nor `cmd` must fail with an error naming \
              `cmd` as an alternative (not the run-only `missing field run`); got: {err}"
         );
     }
@@ -541,7 +540,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("empty"),
-            "HOOK-EXEC-001: `cmd = []` must be rejected at deserialize time with an emptiness \
+            "`cmd = []` must be rejected at deserialize time with an emptiness \
              error (mirror `validated_command`'s empty-run guard), not the generic unknown-field \
              rejection; got: {err}"
         );
@@ -581,15 +580,14 @@ mod tests {
         );
     }
 
-    // HOOK-PRESYNC-001: the global `[hooks]` table accepts a `pre_sync` field in every
-    // surface form `post_sync` accepts. Today GlobalHooks carries `deny_unknown_fields`
-    // with no `pre_sync`, so each of these is rejected as an unknown field.
+    // The global `[hooks]` table accepts a `pre_sync` field in every surface form
+    // `post_sync` accepts.
 
     #[test]
     fn global_hooks_accepts_pre_sync_string() {
         toml::from_str::<GlobalHooks>("pre_sync = \"reload-everything\"").expect(
-            "HOOK-PRESYNC-001: the global `[hooks]` table must accept a bare-string `pre_sync` \
-             hook; today deny_unknown_fields rejects the `pre_sync` key",
+            "the global `[hooks]` table must accept a bare-string `pre_sync` \
+             hook",
         );
     }
 
@@ -597,22 +595,21 @@ mod tests {
     fn global_hooks_accepts_pre_sync_run_shell_table() {
         toml::from_str::<GlobalHooks>("pre_sync = { run = \"reload\", shell = \"bash -c\" }")
             .expect(
-                "HOOK-PRESYNC-001: `pre_sync` must accept the `{ run, shell }` table form like \
+                "`pre_sync` must accept the `{ run, shell }` table form like \
              `post_sync` does",
             );
     }
 
     #[test]
     fn global_hooks_accepts_pre_sync_array() {
-        toml::from_str::<GlobalHooks>("pre_sync = [\"first\", \"second\"]").expect(
-            "HOOK-PRESYNC-001: `pre_sync` must accept an array of commands like `post_sync` does",
-        );
+        toml::from_str::<GlobalHooks>("pre_sync = [\"first\", \"second\"]")
+            .expect("`pre_sync` must accept an array of commands like `post_sync` does");
     }
 
     #[test]
     fn global_hooks_accepts_both_pre_sync_and_post_sync() {
         toml::from_str::<GlobalHooks>("pre_sync = \"gate\"\npost_sync = \"reload\"").expect(
-            "HOOK-PRESYNC-001: `pre_sync` is additive — declaring it alongside `post_sync` must \
+            "`pre_sync` is additive — declaring it alongside `post_sync` must \
              parse, not replace or conflict with `post_sync`",
         );
     }
@@ -624,23 +621,19 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("empty"),
-            "HOOK-PRESYNC-001: `pre_sync = \"\"` must be rejected through the same validated \
+            "`pre_sync = \"\"` must be rejected through the same validated \
              command deserializer as `post_sync` (an emptiness error), not the generic \
              unknown-field rejection; got: {err}"
         );
     }
 
-    // HOOK-PREDEPLOY-001: the per-target `[targets.X.hooks]` table accepts a `pre_deploy`
-    // field in every surface form `on_change` accepts, plus a `pre_deploy_on_fail` enum
-    // (default abort). Today `TargetHooks` carries `deny_unknown_fields` with neither key,
-    // so each of these is rejected as an unknown field.
+    // The per-target `[targets.X.hooks]` table accepts a `pre_deploy` field in every
+    // surface form `on_change` accepts, plus a `pre_deploy_on_fail` enum (default abort).
 
     #[test]
     fn target_hooks_accepts_pre_deploy_string() {
-        toml::from_str::<TargetHooks>("pre_deploy = \"gate\"").expect(
-            "HOOK-PREDEPLOY-001: `[targets.X.hooks]` must accept a bare-string `pre_deploy` hook; \
-             today deny_unknown_fields rejects the `pre_deploy` key",
-        );
+        toml::from_str::<TargetHooks>("pre_deploy = \"gate\"")
+            .expect("`[targets.X.hooks]` must accept a bare-string `pre_deploy` hook");
     }
 
     #[test]
@@ -648,14 +641,14 @@ mod tests {
         let custom_shell =
             toml::from_str::<TargetHooks>("pre_deploy = { run = \"gate\", shell = \"bash -c\" }")
                 .expect(
-                    "HOOK-PREDEPLOY-001: `pre_deploy` must accept the `{ run, shell }` table form \
+                    "`pre_deploy` must accept the `{ run, shell }` table form \
                      like `on_change` does",
                 );
         let default_shell = toml::from_str::<TargetHooks>("pre_deploy = \"gate\"")
             .expect("a bare-string `pre_deploy` parses with the default shell");
         assert_ne!(
             custom_shell, default_shell,
-            "HOOK-PREDEPLOY-001: a custom `shell = \"bash -c\"` must SURVIVE parsing — the \
+            "a custom `shell = \"bash -c\"` must SURVIVE parsing — the \
              `{{ run, shell }}` table must parse to a DIFFERENT value than the same `run` with the \
              default shell; an impl that accepts the table but drops the custom `shell` would pass \
              the bare parse yet fail this"
@@ -664,15 +657,14 @@ mod tests {
 
     #[test]
     fn target_hooks_accepts_pre_deploy_array() {
-        let two = toml::from_str::<TargetHooks>("pre_deploy = [\"first\", \"second\"]").expect(
-            "HOOK-PREDEPLOY-001: `pre_deploy` must accept an array of commands like `on_change` does",
-        );
+        let two = toml::from_str::<TargetHooks>("pre_deploy = [\"first\", \"second\"]")
+            .expect("`pre_deploy` must accept an array of commands like `on_change` does");
         let one = toml::from_str::<TargetHooks>("pre_deploy = [\"first\"]")
             .expect("a single-entry pre_deploy array parses");
         assert_ne!(
             two, one,
-            "HOOK-PREDEPLOY-001: a two-command `pre_deploy` array must parse to a DIFFERENT value \
-             than a one-command array — a stub dropping array entries would fail this"
+            "a two-command `pre_deploy` array must parse to a DIFFERENT value \
+             than a one-command array — an implementation dropping array entries would fail this"
         );
     }
 
@@ -680,15 +672,15 @@ mod tests {
     fn target_hooks_accepts_pre_deploy_cmd_exec_table() {
         let exec = toml::from_str::<TargetHooks>("pre_deploy = { cmd = [\"echo\", \"hi\"] }")
             .expect(
-                "HOOK-PREDEPLOY-001: `pre_deploy` must accept the shell-free `{ cmd = [...] }` exec \
+                "`pre_deploy` must accept the shell-free `{ cmd = [...] }` exec \
                  form like `on_change` does",
             );
         let shell = toml::from_str::<TargetHooks>("pre_deploy = \"echo hi\"")
             .expect("a shell-form pre_deploy parses");
         assert_ne!(
             exec, shell,
-            "HOOK-PREDEPLOY-001: the `{{ cmd = [...] }}` exec form must parse to a DIFFERENT \
-             command than the shell-string form — a stub coercing every form to Shell would fail \
+            "the `{{ cmd = [...] }}` exec form must parse to a DIFFERENT \
+             command than the shell-string form — an implementation coercing every form to Shell would fail \
              this"
         );
     }
@@ -700,7 +692,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("empty"),
-            "HOOK-PREDEPLOY-001: `pre_deploy = \"\"` must be rejected through the same validated \
+            "`pre_deploy = \"\"` must be rejected through the same validated \
              command deserializer as `on_change` (an emptiness error), not the generic \
              unknown-field rejection; got: {err}"
         );
@@ -708,31 +700,23 @@ mod tests {
 
     #[test]
     fn pre_deploy_on_fail_abort_and_skip_parse_to_distinct_values() {
-        let abort = toml::from_str::<TargetHooks>(
-            "pre_deploy = \"gate\"\npre_deploy_on_fail = \"abort\"",
-        )
-        .expect(
-            "HOOK-PREDEPLOY-001: `pre_deploy_on_fail = \"abort\"` must parse; today the key \
-                     is rejected by deny_unknown_fields",
-        );
+        let abort =
+            toml::from_str::<TargetHooks>("pre_deploy = \"gate\"\npre_deploy_on_fail = \"abort\"")
+                .expect("`pre_deploy_on_fail = \"abort\"` must parse");
         let skip =
             toml::from_str::<TargetHooks>("pre_deploy = \"gate\"\npre_deploy_on_fail = \"skip\"")
-                .expect(
-                    "HOOK-PREDEPLOY-001: `pre_deploy_on_fail = \"skip\"` must parse; today the key \
-                     is rejected by deny_unknown_fields",
-                );
+                .expect("`pre_deploy_on_fail = \"skip\"` must parse");
         assert_ne!(
             abort, skip,
-            "HOOK-PREDEPLOY-001: `abort` and `skip` must parse to DIFFERENT on-fail values — a stub \
-             that ignores the field (parsing both identically) would fail this"
+            "`abort` and `skip` must parse to DIFFERENT on-fail values — an \
+             implementation that ignores the field (parsing both identically) would fail this"
         );
     }
 
     #[test]
     fn omitting_pre_deploy_on_fail_defaults_to_abort() {
-        let defaulted = toml::from_str::<TargetHooks>("pre_deploy = \"gate\"").expect(
-            "HOOK-PREDEPLOY-001: a `pre_deploy` hook with no `pre_deploy_on_fail` must parse",
-        );
+        let defaulted = toml::from_str::<TargetHooks>("pre_deploy = \"gate\"")
+            .expect("a `pre_deploy` hook with no `pre_deploy_on_fail` must parse");
         let explicit_abort =
             toml::from_str::<TargetHooks>("pre_deploy = \"gate\"\npre_deploy_on_fail = \"abort\"")
                 .expect("explicit abort must parse");
@@ -741,12 +725,12 @@ mod tests {
                 .expect("explicit skip must parse");
         assert_eq!(
             defaulted, explicit_abort,
-            "HOOK-PREDEPLOY-001: omitting `pre_deploy_on_fail` must default to `abort` — the \
+            "omitting `pre_deploy_on_fail` must default to `abort` — the \
              defaulted value must equal the explicit `abort` value"
         );
         assert_ne!(
             defaulted, explicit_skip,
-            "HOOK-PREDEPLOY-001: the default must NOT be `skip` — abort is the documented default"
+            "the default must NOT be `skip` — abort is the documented default"
         );
     }
 
@@ -758,7 +742,7 @@ mod tests {
         let msg = err.to_string().to_lowercase();
         assert!(
             msg.contains("abort") || msg.contains("skip") || msg.contains("variant"),
-            "HOOK-PREDEPLOY-001: an invalid `pre_deploy_on_fail` value must fail with an \
+            "an invalid `pre_deploy_on_fail` value must fail with an \
              unknown-variant error naming the valid `abort`/`skip` choices, not the generic \
              `unknown field` rejection; got: {err}"
         );

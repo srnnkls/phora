@@ -4,7 +4,7 @@ shell: tests/scrut/fixture
 
 # Phora Orphan Visibility and Physical Prune
 
-CLIFF-ORPHANS-002. When a target is removed from config while its artifacts are
+When a target is removed from config while its artifacts are
 still deployed (`target rm --force`), its registry records become *orphans*: no
 config target resolves them. This suite pins the recovery path — orphans stay
 visible via `phora list --orphans` (with the on-disk path reconstructed from the
@@ -73,8 +73,7 @@ $ phora target rm --force home 2>&1
 Removed target 'home'
 ```
 
-Config-driven `phora list` can no longer see the deployment — the cliff this
-task closes.
+Config-driven `phora list` can no longer see the deployment.
 
 ```scrut
 $ phora list 2>&1

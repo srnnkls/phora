@@ -1,4 +1,4 @@
-//! PAR-001 parallel-resolve speedup.
+//! Parallel-resolve speedup.
 //!
 //! Real fetch/resolve/digest is IO-bound, so an in-memory backend would overlap
 //! nothing and show no win; `LatencyBackend` injects a fixed per-call delay to

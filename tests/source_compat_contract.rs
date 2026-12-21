@@ -224,7 +224,7 @@ fn all_leaves() -> Vec<SourcePath> {
     TREE.iter().map(|(path, _, _)| sp(path)).collect()
 }
 
-// ─── delegation equivalence: the SourceStore path serves the same tree ──────
+// ─── the SourceStore path serves the same tree ──────────────────────────────
 
 #[test]
 fn git_snapshot_store_serves_the_fixture_tree() {
@@ -343,8 +343,8 @@ fn digest_snapshot_is_order_insensitive_through_dyn_source_store() {
             .expect("sorted-order digest"),
         phora::source::digest_snapshot(store, &source.snapshot, &reversed)
             .expect("reversed-order digest"),
-        "caller-side leaf order must not leak into the digest (parity with the legacy \
-         sorted walk), and the free digest_snapshot operation must accept &dyn SourceStore"
+        "caller-side leaf order must not leak into the digest (leaves digest in sorted \
+         order), and the free digest_snapshot operation must accept &dyn SourceStore"
     );
 }
 
@@ -369,7 +369,7 @@ fn digest_snapshot_rejects_a_directory_leaf_instead_of_expanding_it() {
     let err = phora::source::digest_snapshot(&fx.backend, &source.snapshot, &[sp("subdir")])
         .expect_err(
             "a leaf naming a tree must err: explicit leaves address blobs, they never \
-             glob-expand a directory the way the legacy include selection does (INV-2)",
+             glob-expand a directory the way an include selection does (INV-2)",
         );
     assert!(
         err.to_string().contains("subdir"),

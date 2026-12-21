@@ -1,4 +1,4 @@
-//! LOCK-001: the CLI edge maps a contended lock to `EX_TEMPFAIL` (75) while every
+//! The CLI edge maps a contended lock to `EX_TEMPFAIL` (75) while every
 //! other failure keeps the historical exit code 1. The seam is a pure
 //! `phora::cli::exit_code(&Error) -> i32` that `main` consults.
 

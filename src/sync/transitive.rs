@@ -435,7 +435,7 @@ pub(crate) fn resolve_transitive_graph_offline(
 
 struct WalkCtx<'a> {
     backend: &'a dyn SourceStore,
-    /// `visited`: fetch-closure dedup gating `descend_for_validation` (LOCK-001); per-Instance nested composition intentionally ignores it. `ancestors`: current-path cycle guard.
+    /// `visited`: fetch-closure dedup gating `descend_for_validation`; per-Instance nested composition intentionally ignores it. `ancestors`: current-path cycle guard.
     visited: &'a mut HashSet<FetchNode>,
     ancestors: Vec<FetchNode>,
     graph: &'a mut ResolvedGraph,
@@ -1454,7 +1454,7 @@ mod tests {
         );
     }
 
-    // TDEP-HOOK-GATE-001
+    // composed dep hooks are gated
 
     fn dep_target_with_hooks() -> Target {
         let toml = "version = 1\n\n\
@@ -1553,7 +1553,7 @@ mod tests {
         );
     }
 
-    // ── mount take/collapse is CONSUMER-owned, keyed by the imported dep name (SMR-030/D13) ──
+    // ── mount take/collapse is CONSUMER-owned, keyed by the imported dep name ────────────────
 
     use crate::config::TakeEntry;
 

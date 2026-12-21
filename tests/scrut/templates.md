@@ -6,10 +6,10 @@ shell: tests/scrut/fixture
 
 End-to-end behaviour of per-machine minijinja templating: a `*.tmpl` source file
 is rendered with the effective `[vars]` and deployed with its `.tmpl` suffix
-stripped, plain siblings copy untouched, `verify` passes on the rendered bytes
-(INV-5), two machines with different vars render differently yet produce
-byte-identical lock files (INV-6), editing a var re-renders on the next sync with
-no new commit (INV-7), and `rebuild-registry` reconciles against the merged
+stripped, plain siblings copy untouched, `verify` passes on the rendered bytes,
+two machines with different vars render differently yet produce
+byte-identical lock files, editing a var re-renders on the next sync with
+no new commit, and `rebuild-registry` reconciles against the merged
 base+local vars so a templated artifact stays clean.
 
 Each scenario runs in its own project directory, so each has its own registry.
@@ -87,7 +87,7 @@ $ cat target-home/editor/static.txt
 plain content
 ```
 
-## verify passes on rendered output (INV-5)
+## verify passes on rendered output
 
 The manifest hashes the rendered bytes, so `verify` is clean against the rendered
 tree — it does not flag the rendered `motd` as a mismatch against the source.
@@ -105,7 +105,7 @@ home:
   dotfiles/editor  ✓ clean
 ```
 
-## Two machines render differently, locks identical (INV-6)
+## Two machines render differently, locks identical
 
 Two machines share the project's `phora.toml`; each has its own
 `phora.local.toml` overlaying `greeting`.
@@ -163,7 +163,7 @@ identical
 ```
 
 Each machine's manifest hashes its OWN rendered bytes, so `verify` is clean on
-both — not only on the first (INV-5 holds per machine).
+both — not only on the first.
 
 ```scrut
 $ cd "$ROOT/m1" && phora verify 2>&1
@@ -175,7 +175,7 @@ $ cd "$ROOT/m2" && phora verify 2>&1
 all verified
 ```
 
-## Var edit re-renders on next sync (INV-7)
+## Var edit re-renders on next sync
 
 Changing the local `greeting` overlay — with no source commit advance — re-renders
 the artifact on the next sync.
@@ -287,7 +287,7 @@ home:
   dotfiles/editor  ✓ clean
 ```
 
-## preview --files shows the deployed name and annotates templated files (M004)
+## preview --files shows the deployed name and annotates templated files
 
 `phora preview --files` lists the RENDERED deployed name of a templated file
 (`motd`, suffix stripped) annotated `(templated)`, while a plain sibling keeps its

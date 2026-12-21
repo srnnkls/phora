@@ -1038,7 +1038,7 @@ mod tests {
         );
     }
 
-    // ── linked marker (DLD-005) ────────────────────────────────────
+    // ── linked marker ──────────────────────────────────────────────
 
     /// A linked record carries no files and sentinel commit/digest; it must survive a
     /// TOML round-trip with `linked = true` intact and the empty `files` preserved.
@@ -1118,7 +1118,7 @@ artifact = "snippets"
         );
     }
 
-    // ── underlying source field (PBR-004) ─────────────────────────
+    // ── underlying source field ───────────────────────────────────
 
     /// An aliased binding keys `key.source` by IDENTITY (the `as`) but must record
     /// the UNDERLYING source name in the new `source` field. Both must survive a
@@ -1200,7 +1200,7 @@ artifact = "snippets"
         );
     }
 
-    // ── record kind: file vs dir (SMR-001) ─────────────────────────
+    // ── record kind: file vs dir ───────────────────────────────────
 
     #[test]
     fn record_kind_defaults_to_dir() {
@@ -1364,7 +1364,7 @@ artifact = "snippets"
         );
     }
 
-    // ── per-artifact vars digest (TPH-010) ─────────────────────────
+    // ── per-artifact vars digest ───────────────────────────────────
 
     fn vars_digest_record(vars_digest: Option<&str>) -> ArtifactRecord {
         ArtifactRecord {
@@ -1397,9 +1397,9 @@ artifact = "snippets"
         }
     }
 
-    /// INV-8 (byte-stability): a feature-free record (rendered no template, so
-    /// `vars_digest` is None) must serialize with NO `vars_digest` key, byte-identical
-    /// to the pre-feature format.
+    /// INV-4: a record that rendered no template (`vars_digest` is None) must
+    /// serialize with NO `vars_digest` key, byte-identical to a record written
+    /// before the field existed.
     #[test]
     fn feature_free_record_serializes_without_vars_digest_key() {
         let rec = vars_digest_record(None);
@@ -1409,7 +1409,7 @@ artifact = "snippets"
         assert!(
             !toml.contains("vars_digest"),
             "a record whose vars_digest is None must omit the key entirely (skip_serializing_if), \
-             so feature-free records stay byte-identical to the pre-feature format (INV-8), got:\n{toml}"
+             so template-free records stay byte-identical to records without the field (INV-4), got:\n{toml}"
         );
 
         let back: ArtifactRecord = toml::from_str(&toml).expect("deserialize feature-free record");
@@ -1476,7 +1476,7 @@ artifact = "snippets"
         );
     }
 
-    // ── persisted deploy root (CLIFF-DEPLOYROOT-007) ───────────────
+    // ── persisted deploy root ──────────────────────────────────────
 
     /// A record must persist the target's expanded absolute deploy root so an
     /// orphaned record (its config `Target` gone) stays locatable; the field
@@ -1507,8 +1507,7 @@ artifact = "init"
 
         assert!(
             round_tripped.contains("deploy_root"),
-            "a record's persisted deploy_root must survive a TOML round-trip (the field is dropped \
-             until CLIFF-DEPLOYROOT-007 adds it), got:\n{round_tripped}"
+            "a record's persisted deploy_root must survive a TOML round-trip, got:\n{round_tripped}"
         );
         assert!(
             round_tripped.contains("/home/alice/.config/nvim"),
@@ -1599,7 +1598,7 @@ artifact = "snippets"
         );
     }
 
-    // ── network-filesystem lock advisory (CLIFF-NFSDOC-006) ────────
+    // ── network-filesystem lock advisory ───────────────────────────
 
     #[test]
     fn known_network_fstype_yields_a_single_line_lock_advisory() {
@@ -2217,7 +2216,7 @@ artifact = "snippets"
         );
     }
 
-    // ── per-hook last-success digest-set (TPH-002) ─────────────────
+    // ── per-hook last-success digest-set ───────────────────────────
 
     fn digest_set(digests: &[&str]) -> std::collections::BTreeSet<String> {
         digests.iter().map(|d| (*d).to_owned()).collect()
@@ -2225,7 +2224,7 @@ artifact = "snippets"
 
     /// A hook's last-success record is the set of artifact digests the target
     /// carried when that hook last exited 0; saving then loading must return it
-    /// field-for-field (INV-4 state shape).
+    /// field-for-field.
     #[test]
     fn save_then_load_hook_state_round_trips() {
         let (_dir, reg) = registry();
@@ -2245,7 +2244,7 @@ artifact = "snippets"
     }
 
     /// A target that never ran a hook has no hook state; loading must not error
-    /// and must yield an empty list (INV-8 absence, not a synthesized record).
+    /// and must yield an empty list, not a synthesized record.
     #[test]
     fn load_hook_state_on_missing_target_is_empty() {
         let (_dir, reg) = registry();
@@ -2260,7 +2259,7 @@ artifact = "snippets"
         );
     }
 
-    /// INV-4 success-only: an unrecorded sibling hook keeps its prior set and re-fires.
+    /// Success-only: an unrecorded sibling hook keeps its prior set and re-fires.
     #[test]
     fn record_hook_success_merges_and_leaves_other_hooks_untouched() {
         let (_dir, reg) = registry();
@@ -2300,7 +2299,7 @@ artifact = "snippets"
         assert_eq!(
             untouched.last_success,
             digest_set(&["blake3:bbb"]),
-            "a hook not recorded keeps its prior set, so it re-fires next sync (INV-4)"
+            "a hook not recorded keeps its prior set, so it re-fires next sync"
         );
     }
 
@@ -2322,7 +2321,7 @@ artifact = "snippets"
         );
     }
 
-    /// INV-8: a target that records hook state and ejected entries side by side
+    /// A target that records hook state and ejected entries side by side
     /// must round-trip both — hook state does not clobber the existing ejected
     /// meta, and vice versa.
     #[test]
@@ -2355,11 +2354,11 @@ artifact = "snippets"
         );
     }
 
-    /// INV-8 (byte-stability): a hook-free target writes meta identical to the
-    /// pre-feature format — the new hook-state field is `skip_serializing_if`
-    /// absent, so an ejected-only meta serializes byte-for-byte as today.
+    /// INV-4: a hook-free target writes meta without the hook-state field —
+    /// it is `skip_serializing_if` absent, so an ejected-only meta serializes
+    /// byte-for-byte as it did before the field existed.
     #[test]
-    fn hook_free_target_meta_serializes_byte_identical_to_pre_feature() {
+    fn hook_free_target_meta_omits_hook_state() {
         let (dir, reg) = registry();
         let ejected = vec![Ejection {
             source: "company-configs".to_owned(),
@@ -2382,7 +2381,7 @@ ejected_at = \"2026-01-31T14:00:00Z\"
 ";
         assert_eq!(
             written, expected,
-            "a hook-free target's meta.toml must serialize byte-identically to the pre-feature format (INV-8)"
+            "a hook-free target's meta.toml must serialize byte-identically to meta without hook state (INV-4)"
         );
     }
 }

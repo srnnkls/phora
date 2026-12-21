@@ -874,7 +874,7 @@ mod take_resolution_tests {
         );
     }
 
-    // ---- 10. rename dest portability (safe_relpath portion of D22) ----
+    // ---- 10. rename dest portability (safe_relpath) -------------------
 
     #[test]
     fn a_rename_dest_escaping_the_root_is_a_hard_error() {
@@ -939,7 +939,7 @@ mod take_resolution_tests {
         assert!(res.warnings.is_empty(), "identity projection must not warn");
     }
 
-    // ---- 13. D21 classification (consolidated) ----
+    // ---- 13. take classification ------------------
 
     #[test]
     fn trailing_slash_classifies_as_a_glob() {
@@ -1021,7 +1021,7 @@ mod take_resolution_tests {
         assert_kept(&res, &[("a/SKILL.md", "a/SKILL.md")]);
     }
 
-    // ---- 16. CLIFF-UNIFOLD-005: non-ASCII dest case-collision + casefold divergence ----
+    // ---- 16. non-ASCII dest case-collision + casefold divergence -----------------------
 
     #[test]
     fn cyrillic_case_colliding_dests_are_a_hard_error() {

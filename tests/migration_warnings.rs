@@ -1,5 +1,5 @@
 //! Binary-level check that deprecated source-key aliases surface a one-line
-//! deprecation warning on stderr while stdout stays byte-identical (ARCH-015).
+//! deprecation warning on stderr while stdout stays byte-identical.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

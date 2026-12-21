@@ -105,11 +105,11 @@ use crate::sync::state::{ArtifactKey, ArtifactRecord, Ejection, StateStore, Swee
 use journal::Journal;
 use recovery::recovery_sweep;
 
-/// Test-only compatibility input for the pre-T027 unit fixtures.
+/// Test-only input for unit fixtures that drive sync with boolean flags.
 #[cfg(test)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "legacy test fixtures exercise the old boolean mapping into SyncOptions"
+    reason = "test fixtures exercise the boolean mapping into SyncOptions"
 )]
 pub struct SyncInput<'a> {
     pub base_config: &'a Config,
@@ -174,7 +174,7 @@ impl ConflictResolver for SuspendedResolver<'_> {
     }
 }
 
-/// Test-only compatibility output for the pre-T027 unit fixtures.
+/// Test-only output for unit fixtures that read the merged sync result.
 #[cfg(test)]
 pub struct SyncOutput {
     pub base_lock: Lock,

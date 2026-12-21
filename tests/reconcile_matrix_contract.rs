@@ -607,7 +607,7 @@ fn unmatched_error_display_renders_its_triplet() {
     for token in [TARGET, SOURCE, ARTIFACT] {
         assert!(
             rendered.contains(token),
-            "Display for SyncError::UnmatchedArtifact must render its subject (B17) — the (target, \
+            "Display for SyncError::UnmatchedArtifact must render its subject — the (target, \
              source, artifact) triplet; `{token}` is missing from {rendered:?}"
         );
     }

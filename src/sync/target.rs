@@ -1110,7 +1110,7 @@ fn conflict_triplet(run: &TargetRun<'_>, entry: &ArtifactEntry<'_>) -> (String, 
 }
 
 /// `check_artifact_state` compares this only when `record.vars_digest.is_some()`; that lets a
-/// non-templated record skip the git-tree walk here and still resolve Clean (INV-8).
+/// non-templated record skip the git-tree walk here and still resolve Clean.
 pub(super) fn expected_vars_digest(
     entry: &ArtifactEntry<'_>,
     registry: &dyn StateStore,

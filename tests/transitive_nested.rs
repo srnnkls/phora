@@ -1,12 +1,9 @@
-//! RED pins for TDEP-IMPORTS-NESTED-001: nested-depth (closure) composition.
+//! Nested-depth (closure) composition.
 //!
-//! IMPORTS-001 shipped DEPTH-1 composition only. A consumer imports dep D; D's own
-//! targets compose under the anchor. But if D itself declares an inner source E as
-//! `transitive = true` and a D-offer target that binds `sources = ["E"]`, E's targets are NOT
-//! composed today — `walk_recurse` descends for fetch/validate/cycle/fail-fast safety
-//! but never builds an `Instance` or calls `compose_dep` for E. These tests pin the
-//! missing nested composition: E's artifacts must deploy at the composed nested path
-//! under the consumer anchor, route through the same confine chokepoint, and namespace
+//! A consumer imports dep D; D's own targets compose under the anchor. When D itself
+//! declares an inner source E as `transitive = true` and a D-offer target that binds
+//! `sources = ["E"]`, E's targets compose too: E's artifacts deploy at the composed nested
+//! path under the consumer anchor, route through the same confine chokepoint, and namespace
 //! per enclosing instance so two parents importing a same-named E do not merge.
 
 use std::path::{Path, PathBuf};
@@ -112,11 +109,11 @@ fn commit_repo(dir: &Path, files: &[(&str, &str)], manifest: &str) {
     git(dir, &["commit", "-m", "fixture"]);
 }
 
-fn reject_unknown_field_stub(stderr: &str) {
+fn assert_not_rejected_as_unknown_field(stderr: &str) {
     assert!(
         !stderr.contains("unknown field"),
         "`transitive` bindings must drive real composition, not be rejected by \
-         deny_unknown_fields; got a parse stub: {stderr}"
+         deny_unknown_fields; got: {stderr}"
     );
 }
 
@@ -190,7 +187,7 @@ fn dep_of_dep_targets_compose_to_closure_under_the_parent_anchor() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "composing a dep-of-dep to closure must complete the sync; stderr: {stderr}"
@@ -200,8 +197,7 @@ fn dep_of_dep_targets_compose_to_closure_under_the_parent_anchor() {
         std::fs::read_to_string(&composed).unwrap_or_default(),
         "from-e\n",
         "the dep-of-dep `E`'s target `enode` must compose UNDER `D`'s anchor `d` UNDER \
-         the consumer anchor `~/.config`, landing E's artifact at {} — today walk_recurse \
-         descends but never composes nested deps, so this file is absent; stderr: {stderr}",
+         the consumer anchor `~/.config`, landing E's artifact at {}; stderr: {stderr}",
         composed.display()
     );
 }
@@ -210,7 +206,7 @@ fn dep_of_dep_targets_compose_to_closure_under_the_parent_anchor() {
 ///
 /// Two distinct parent deps D1 and D2 each import a SAME-NAMED dep-of-dep `einner`
 /// that points at DIFFERENT repos. If nested composition keyed `Instance.parent =
-/// "root"` for both (today's hard-coded value), the two `einner` instances would key
+/// "root"` for both, the two `einner` instances would key
 /// identically and silently merge. Namespacing by the enclosing instance keeps them
 /// distinct, so both nested leaves deploy with their own identity at distinct paths.
 #[test]
@@ -271,7 +267,7 @@ fn nested_same_named_dep_of_dep_under_two_parents_do_not_merge() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "two parents each importing a same-named dep-of-dep must resolve as distinct \
@@ -301,8 +297,7 @@ fn nested_same_named_dep_of_dep_under_two_parents_do_not_merge() {
 /// A dep-of-dep E declares a target whose path escapes via `..`. Because nested
 /// composition must route through the SAME `compose_dep`/confine chokepoint as depth-1,
 /// the escaping nested target must be rejected with the chokepoint diagnostic — not
-/// silently deployed outside the anchor, and not silently ignored (today E never
-/// composes, so the `..` is never even evaluated for confinement).
+/// silently deployed outside the anchor, and not silently ignored.
 #[test]
 fn nested_dep_of_dep_escaping_target_is_confined() {
     let leaf = TempDir::new().expect("e leaf repo");
@@ -336,7 +331,7 @@ fn nested_dep_of_dep_escaping_target_is_confined() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
 
     assert!(
         !out.status.success(),
@@ -408,7 +403,7 @@ fn diamond_dep_of_dep_dedups_one_fetch_but_composes_per_instance() {
 
     let out = run(&fixture, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    reject_unknown_field_stub(&stderr);
+    assert_not_rejected_as_unknown_field(&stderr);
     assert!(
         out.status.success(),
         "a diamond at the dep-of-dep level must resolve (one fetch, two instances); stderr: {stderr}"

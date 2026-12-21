@@ -1,6 +1,5 @@
-//! The T008 projection contract. The public API these tests exercise IS the
-//! contract T008 implements — the `use` paths and constructor/accessor names
-//! below are the intended surface.
+//! The public projection API: the `use` paths, constructors and accessors these
+//! tests exercise are the intended surface.
 
 use std::path::Path;
 

@@ -1,5 +1,5 @@
-//! TDEP-HOOK-TRUST-001: behavior-pinned, consumer-owned trust for transitive dep hooks.
-//! A composed dep `on_change` hook is stripped by default; trust (pinned to the R5
+//! Consumer-owned trust for transitive dep hooks.
+//! A composed dep `on_change` hook is stripped by default; trust (pinned to the hook
 //! preimage, which binds the dep's resolved commit SHA) is what lets a pinned hook run
 //! under CI/non-TTY, while untrusted hooks are skipped. A new approval persists to the
 //! consumer lock's `trusted_hooks` section.
@@ -167,12 +167,12 @@ fn untrusted_transitive_hook_is_skipped_under_non_tty_without_error() {
 
     assert!(
         out.status.success(),
-        "AC4: an untrusted transitive hook under non-TTY must be SKIPPED, not error the sync; \
+        "an untrusted transitive hook under non-TTY must be SKIPPED, not error the sync; \
          stderr: {stderr}"
     );
     assert!(
         !sentinel_path.exists(),
-        "AC4: with no consumer trust approval and no TTY to prompt, the dep's on_change hook must \
+        "with no consumer trust approval and no TTY to prompt, the dep's on_change hook must \
          NOT run — the sentinel at {} must be absent",
         sentinel_path.display()
     );
@@ -269,7 +269,7 @@ fn trusted_transitive_hook_runs_under_non_tty_when_pinned_in_consumer_lock() {
     let lock_text = std::fs::read_to_string(&lock_path).expect("phora.lock written by first sync");
 
     let preimage = extract_first_preimage(&lock_text).expect(
-        "AC6 premise: after a sync that interpreted a transitive on_change hook, the consumer must \
+        "premise: after a sync that interpreted a transitive on_change hook, the consumer must \
          have a commit-bound `blake3:` preimage to pin a trust approval against",
     );
 
@@ -290,7 +290,7 @@ fn trusted_transitive_hook_runs_under_non_tty_when_pinned_in_consumer_lock() {
     );
     assert!(
         sentinel_path.exists(),
-        "AC4: a transitive on_change hook whose commit-bound preimage is pinned in the consumer's \
+        "a transitive on_change hook whose commit-bound preimage is pinned in the consumer's \
          trusted_hooks must RUN even under non-TTY — the sentinel at {} must exist; stderr: {stderr}",
         sentinel_path.display()
     );
@@ -350,7 +350,7 @@ fn no_transitive_hooks_flag_suppresses_trusted_dep_hooks_but_keeps_consumer_own_
     let _ = std::fs::remove_file(&dep_sentinel);
     let _ = std::fs::remove_file(&consumer_sentinel);
 
-    // INV-3 (consumer on_change is change-gated): advance the leaf on `main` so [targets.mine]
+    // The consumer on_change is change-gated: advance the leaf on `main` so [targets.mine]
     // deploys new content and its own hook legitimately re-fires. Dropping `own`'s pin (what
     // `update own` does) makes the sync resolve the new leaf commit.
     write(&consumer_leaf.path().join("pkg/own.txt"), b"consumer v2\n");
@@ -371,17 +371,17 @@ fn no_transitive_hooks_flag_suppresses_trusted_dep_hooks_but_keeps_consumer_own_
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "AC5: --no-transitive-hooks sync must complete; stderr: {stderr}"
+        "--no-transitive-hooks sync must complete; stderr: {stderr}"
     );
     assert!(
         consumer_sentinel.exists(),
-        "AC5: --no-transitive-hooks must NOT suppress the consumer's OWN target hook — on a real \
+        "--no-transitive-hooks must NOT suppress the consumer's OWN target hook — on a real \
          change to [targets.mine] its sentinel at {} must exist; stderr: {stderr}",
         consumer_sentinel.display()
     );
     assert!(
         !dep_sentinel.exists(),
-        "AC5: --no-transitive-hooks must suppress the composed dep's transitive hook EVEN WHEN it \
+        "--no-transitive-hooks must suppress the composed dep's transitive hook EVEN WHEN it \
          is trusted — its sentinel at {} must be absent; stderr: {stderr}",
         dep_sentinel.display()
     );
@@ -417,8 +417,8 @@ fn matching_trusted_hook_approval_persists_across_a_resync() {
 
     // Approve the candidate by appending a trusted_hooks entry to the consumer lock, pinned to
     // the commit-bound preimage the first sync surfaced. The next sync must PERSIST this
-    // approval back into phora.lock rather than dropping it (today split_locks writes an empty
-    // trusted_hooks, so a pre-existing approval is lost — the RED this guards).
+    // approval back into phora.lock rather than dropping it: a `split_locks` that writes an
+    // empty trusted_hooks would lose the pre-existing approval.
     let lock_path = fixture.cwd.path().join("phora.lock");
     let lock_text = std::fs::read_to_string(&lock_path).expect("first sync wrote phora.lock");
     let approved = format!(
@@ -440,12 +440,12 @@ fn matching_trusted_hook_approval_persists_across_a_resync() {
     let rewritten = std::fs::read_to_string(&lock_path).expect("re-sync rewrote phora.lock");
     assert!(
         rewritten.contains("trusted_hooks"),
-        "AC6: a consumer-recorded trusted_hooks approval must SURVIVE a re-sync — the producer must \
+        "a consumer-recorded trusted_hooks approval must SURVIVE a re-sync — the producer must \
          write the trusted_hooks section back into phora.lock, not drop it; phora.lock:\n{rewritten}"
     );
     assert!(
         rewritten.contains("blake3:approvedpreimage"),
-        "AC6: the specific approved preimage must persist verbatim across the re-sync; phora.lock:\n{rewritten}"
+        "the specific approved preimage must persist verbatim across the re-sync; phora.lock:\n{rewritten}"
     );
 }
 
@@ -523,7 +523,7 @@ fn changing_the_dep_commit_invalidates_a_commit_pinned_trust_approval() {
     );
     assert!(
         !sentinel_path.exists(),
-        "AC1: the trust approval was pinned to commit A's preimage; at commit B the preimage binds \
+        "the trust approval was pinned to commit A's preimage; at commit B the preimage binds \
          a different commit SHA, so the approval must NOT match — the hook must NOT auto-run under \
          non-TTY, it must re-prompt (and thus stay skipped here); sentinel: {}",
         sentinel_path.display()
@@ -591,10 +591,10 @@ fn pre_sync_abort_preserves_recorded_candidate_hooks() {
         std::fs::read_to_string(&lock_path).expect("the aborted sync still rewrote phora.lock");
     assert!(
         extract_first_preimage(&lock_after_abort).is_some(),
-        "HOOK-PRESYNC-001 regression: a pre_sync abort must PRESERVE the candidate_hooks already \
+        "a pre_sync abort must PRESERVE the candidate_hooks already \
          recorded in the consumer lock — the anti-TOFU surface `phora trust`/`phora verify` read. \
-         The abort path returns a lock without re-recording candidates, yet the CLI writes it \
-         unconditionally, wiping the candidate. phora.lock after abort:\n{lock_after_abort}"
+         An abort path that returns a lock without re-recording candidates, while the CLI writes \
+         it unconditionally, wipes the candidate. phora.lock after abort:\n{lock_after_abort}"
     );
 }
 

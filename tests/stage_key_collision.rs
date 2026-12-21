@@ -232,7 +232,7 @@ fn root_relative_key_collision_is_refused_not_silently_overwritten() {
              root-relative key (`art/dup.txt` and `dup.txt` both key `dup.txt` under \
              root=Some(\"art\")): the repo_relative_sources map silently overwrites, staging \
              wrong bytes with no error — unreachable from projection-produced artifacts, but \
-             stage_artifact is pub and T016 wires production through it; staged \
+             stage_artifact is pub and production stages through it; staged \
              a.txt={:?} b.txt={:?}",
             String::from_utf8_lossy(&a),
             String::from_utf8_lossy(&b),

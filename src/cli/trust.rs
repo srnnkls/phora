@@ -1,7 +1,7 @@
 //! The `phora trust` command: inspect, approve, and revoke transitive-dep hooks.
 //!
 //! Before approving, both `--list` and the interactive flow render the file-level paths changed in
-//! the dep between the last trusted commit and the current candidate commit (R8), so a consumer can
+//! the dep between the last trusted commit and the current candidate commit, so a consumer can
 //! verify the hook's surrounding tree was not tampered. A synced mirror holds both commits; a
 //! discovery-only mirror that lacks the prior commit degrades to a "run `phora sync` first" note.
 

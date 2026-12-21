@@ -62,7 +62,7 @@ fn rev_parse_head(cwd: &Path) -> String {
         .to_owned()
 }
 
-// ─── golden-fixture harness (new T012 fixtures; existing goldens read-only) ──
+// ─── golden-fixture harness ────────────────────────────────────────────────
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compat/serialized")
@@ -145,12 +145,12 @@ fn regenerate_golden(path: &Path, actual: &str) {
     );
     assert!(
         current_head().is_some(),
-        "refusing to regenerate T012 fixtures: `git rev-parse HEAD` did not succeed (git \
+        "refusing to regenerate source snapshot fixtures: `git rev-parse HEAD` did not succeed (git \
          unavailable or not a repo); a capture must be attributable to a commit"
     );
     assert!(
         tracked_worktree_is_dirty().is_none(),
-        "refusing to regenerate T012 fixtures against a dirty worktree: tracked files carry \
+        "refusing to regenerate source snapshot fixtures against a dirty worktree: tracked files carry \
          uncommitted modifications. Commit or stash tracked changes first."
     );
     if let Ok(old) = std::fs::read_to_string(path)
@@ -306,7 +306,7 @@ fn read_bytes(store: &GitBackend, resolved: &ResolvedSource, path: &str) -> Vec<
     entry.bytes
 }
 
-// ─── worktree capture set (codex-R4-H1) ─────────────────────────────────────
+// ─── worktree capture set ──────────────────────────────────────────────────
 
 #[cfg(unix)]
 #[test]
@@ -348,8 +348,7 @@ fn worktree_capture_set_matches_the_pinned_fixture() {
         .collect();
     assert!(
         !paths.contains(&"link-to-readme"),
-        "worktree capture must skip symlinks (parity with the current discovery walk, \
-         sync::discover::collect_working_tree_leaves): {paths:?}"
+        "worktree capture must skip symlinks: {paths:?}"
     );
     assert!(
         SourceStore::read(&store, &resolved.snapshot, &sp("link-to-readme")).is_err(),
@@ -438,7 +437,7 @@ fn worktree_capture_ignores_special_files() {
     );
 }
 
-// ─── cache-inside-source containment (codex-R4-H2) ──────────────────────────
+// ─── cache-inside-source containment ───────────────────────────────────────
 
 #[cfg(unix)]
 #[test]
@@ -750,7 +749,7 @@ fn url_source_resolves_to_the_pinned_synthetic_git_snapshot() {
     assert_eq!(
         commit,
         read_golden("url_synthetic_commit.golden").trim(),
-        "the synthetic commit id must stay byte-identical to the T002 baseline (INV-6)"
+        "the synthetic commit id must stay byte-identical to the serialized baseline (INV-6)"
     );
     assert_eq!(
         resolved.authored_at.unix_seconds(),
@@ -888,7 +887,7 @@ fn source_path_root_join_parity_over_the_captured_set() {
         assert_ne!(
             entry.kind,
             SourceEntryKind::Symlink,
-            "symlinks are skipped at capture (discovery parity), yet `{rel}` captured as one"
+            "symlinks are skipped at capture, yet `{rel}` captured as one"
         );
         assert!(
             !rel.starts_with('/') && rel.split('/').all(|segment| segment != ".."),
@@ -902,7 +901,7 @@ fn source_path_root_join_parity_over_the_captured_set() {
     }
 }
 
-// ─── lock bytes + link-mode exception (codex-R4-H3) ─────────────────────────
+// ─── lock bytes + link-mode exception ──────────────────────────────────────
 
 struct CliFixture {
     _home: TempDir,

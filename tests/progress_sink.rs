@@ -1,4 +1,4 @@
-//! INV-9: one terminal record per run, and the phase/artifact events behind it.
+//! One terminal record per run, and the phase/artifact events behind it.
 
 use std::path::Path;
 use std::sync::Mutex;

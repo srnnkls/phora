@@ -1,4 +1,4 @@
-//! CLIFF-PROJID-003: registry identity is a path hash — sync writes nothing into
+//! Registry identity is a path hash — sync writes nothing into
 //! the project tree beyond `phora.toml`/`phora.lock` and never touches git.
 
 use std::path::{Path, PathBuf};

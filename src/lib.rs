@@ -7,7 +7,7 @@
 
 #![expect(
     clippy::missing_errors_doc,
-    reason = "stub signatures return NotImplemented; per-fn `# Errors` docs land with the real bodies"
+    reason = "the library API is unstable, so functions carry no per-fn `# Errors` docs"
 )]
 
 pub mod cli;

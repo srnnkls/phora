@@ -1,4 +1,4 @@
-//! BUG-BIND-008: `bind --local` resolves a target against the merged config and
+//! `bind --local` resolves a target against the merged config and
 //! its missing-target remedy carries `--local`.
 
 use std::path::Path;

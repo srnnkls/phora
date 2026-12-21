@@ -1,10 +1,9 @@
-//! ARCH-012 zero-churn pin: user-visible error MESSAGES rendered at the CLI edge
-//! must stay byte-identical across the per-context error-enum refactor.
+//! Pins the user-visible error MESSAGES rendered at the CLI edge byte for byte.
 //!
 //! These exercise public entry points (`Config::parse`, `verify_digest`,
 //! `GitBackend`/`FileStateStore` ops) and assert the exact `format!("{err}")`
 //! text — the only observable behavior, since no production site matches on
-//! `Error` variants. They pass today; the refactor must keep them green.
+//! `Error` variants.
 
 use std::path::Path;
 use std::str::FromStr;

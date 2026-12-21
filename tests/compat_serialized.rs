@@ -1,6 +1,6 @@
-//! T002 compatibility baselines (INV-4): byte-exact serialized-format fixtures
-//! pinned on unmoved `main` so every serialized surface stays byte-identical
-//! through the source → projection → sync refactor.
+//! Serialized-format baselines (INV-4): byte-exact fixtures pinning every
+//! serialized surface so it stays byte-identical across releases. Regenerate with
+//! `PHORA_UPDATE_GOLDEN=1`, outside CI, on a clean checkout of `BASELINE_COMMIT`.
 //!
 //! Content-addressed tokens (source commit, digests, per-file blake3,
 //! mirror/project keys of stable inputs) are pinned RAW,
@@ -41,7 +41,7 @@ mod common;
 /// A pinned source digest case: label, optional source root, explicit selected leaves.
 type DigestCase<'a> = (&'a str, Option<&'a str>, &'a [&'a str]);
 
-/// The unmoved baseline this whole file is pinned against (INV-4).
+/// The baseline this whole file is pinned against (INV-4).
 const BASELINE_COMMIT: &str = "92c784e3b14496be25dcecc8d4500e32b52b1c50";
 
 // ─── golden-fixture harness ────────────────────────────────────────────────
@@ -119,18 +119,18 @@ fn regenerate_golden(path: &Path, actual: &str) {
     );
     let head = current_head().unwrap_or_else(|| {
         panic!(
-            "refusing to regenerate T002 baselines: `git rev-parse HEAD` did not succeed \
+            "refusing to regenerate serialized baselines: `git rev-parse HEAD` did not succeed \
              (git unavailable or not a repo); baselines must be captured on {BASELINE_COMMIT}"
         )
     });
     assert_eq!(
         head, BASELINE_COMMIT,
-        "refusing to regenerate T002 baselines off the pinned commit: HEAD is {head}, \
+        "refusing to regenerate serialized baselines off the pinned commit: HEAD is {head}, \
          baselines must be captured on {BASELINE_COMMIT}"
     );
     assert!(
         tracked_worktree_is_dirty().is_none(),
-        "refusing to regenerate T002 baselines against a dirty worktree: tracked files carry \
+        "refusing to regenerate serialized baselines against a dirty worktree: tracked files carry \
          uncommitted modifications, so the capture would not reflect the pinned baseline {BASELINE_COMMIT}. \
          Commit or stash tracked changes first (untracked test files are expected and fine)."
     );
@@ -162,7 +162,7 @@ fn assert_golden(name: &str, actual: &str) {
     }
     assert!(
         path.exists(),
-        "golden fixture missing: {} (regenerate the T002 baseline with PHORA_UPDATE_GOLDEN=1)",
+        "golden fixture missing: {} (regenerate the serialized baseline with PHORA_UPDATE_GOLDEN=1)",
         path.display()
     );
     let expected = std::fs::read_to_string(&path).expect("read golden fixture");
@@ -1062,7 +1062,7 @@ fn variable_digests_are_byte_identical() {
     assert_golden("variable_digests.golden", &doc);
 }
 
-// ─── cache/mirror addressing SCHEME/format (M12) ────────────────────────────
+// ─── cache/mirror addressing SCHEME/format ──────────────────────────────────
 
 #[test]
 fn cache_mirror_addressing_scheme_is_byte_identical() {
@@ -1295,7 +1295,7 @@ fn hook_dedup_behavior_is_byte_identical() {
     assert_golden("hook_dedup.golden", &format!("invocations = {runs}\n"));
 }
 
-// ─── T010: the moved projection paths vs the T002 goldens ───────────────────
+// ─── projection paths vs the serialized goldens ─────────────────────────────
 
 fn read_golden(name: &str) -> String {
     std::fs::read_to_string(golden_dir().join(name)).expect("read golden fixture")
@@ -1421,7 +1421,7 @@ fn fixture_source_commit(fx: &Fixture) -> String {
         .to_owned()
 }
 
-fn moved_path_projection(fx: &Fixture, layout_override: Option<LayoutSpec>) -> TargetProjection {
+fn fixture_projection(fx: &Fixture, layout_override: Option<LayoutSpec>) -> TargetProjection {
     let cfg = Config::parse(&git_source_config(fx)).expect("fixture config parses");
     let parsed = cfg.parsed_sources().expect("fixture sources parse");
     let target = &cfg.targets["home"];
@@ -1549,9 +1549,9 @@ fn seed_projection_identity_axis_controls(fx: &Fixture, registry: &FileStateStor
 }
 
 #[test]
-fn moved_projection_output_equals_projection_tree_and_artifact_identity_goldens() {
+fn projection_output_equals_projection_tree_and_artifact_identity_goldens() {
     let fx = build_fixture();
-    let projection = moved_path_projection(&fx, None);
+    let projection = fixture_projection(&fx, None);
 
     let tree = golden_tree_commit_dest_pairs();
     assert!(
@@ -1564,7 +1564,7 @@ fn moved_projection_output_equals_projection_tree_and_artifact_identity_goldens(
         tree.iter()
             .map(|(_, dest)| dest.clone())
             .collect::<Vec<_>>(),
-        "the moved projection's target-relative destinations must equal the T002 \
+        "the projection's target-relative destinations must equal the \
          projection-tree golden"
     );
 
@@ -1573,7 +1573,7 @@ fn moved_projection_output_equals_projection_tree_and_artifact_identity_goldens(
     let lock_commit = golden_lock_commit();
     assert_eq!(
         binding.commit, lock_commit,
-        "the moved projection's resolved commit must equal the lock golden's artifact identity"
+        "the projection's resolved commit must equal the lock golden's artifact identity"
     );
     for (abbreviated, _) in &tree {
         assert_eq!(
@@ -1591,7 +1591,7 @@ fn moved_projection_output_equals_projection_tree_and_artifact_identity_goldens(
             .iter()
             .map(|(artifact, _)| artifact.clone())
             .collect::<Vec<_>>(),
-        "the moved projected_artifact_keys must equal the preview-json golden's artifact keys"
+        "projected_artifact_keys must equal the preview-json golden's artifact keys"
     );
     for (artifact, commit) in &entries {
         assert_eq!(
@@ -1615,12 +1615,12 @@ fn moved_projection_output_equals_projection_tree_and_artifact_identity_goldens(
         );
         assert_eq!(
             leaf_destinations, golden_paths,
-            "artifact `{key}`: the moved projection's leaf set must equal the registry \
+            "artifact `{key}`: the projection's leaf set must equal the registry \
              golden's manifest paths"
         );
     }
 
-    let perturbed = moved_path_projection(
+    let perturbed = fixture_projection(
         &fx,
         Some(LayoutSpec::new(LayoutStyle::BySource, String::new())),
     );
@@ -1730,12 +1730,12 @@ fn link_source_is_projected_once_across_deploy_and_prune() {
 }
 
 #[test]
-fn deploy_joins_the_target_root_with_moved_target_relative_destinations() {
+fn deploy_joins_the_target_root_with_target_relative_destinations() {
     let fx = build_fixture();
     fx.write_config(&git_source_config(&fx));
     assert_success(&fx.run(&["sync"]), "sync");
 
-    let projection = moved_path_projection(&fx, None);
+    let projection = fixture_projection(&fx, None);
     assert!(
         !projection.artifacts.is_empty(),
         "the fixture projects artifacts"
@@ -1744,7 +1744,7 @@ fn deploy_joins_the_target_root_with_moved_target_relative_destinations() {
         let dest = artifact.destination.as_str();
         assert!(
             !dest.starts_with('/'),
-            "the moved projection keeps `{dest}` target-relative; joining the root is sync's job"
+            "the projection keeps `{dest}` target-relative; joining the root is sync's job"
         );
         let deployed = fx.target_path.join(dest);
         match &artifact.materialization {
