@@ -318,8 +318,8 @@ $ phora sync 2>&1
 phora sync  * (glob)
 
 Sources
-  ✓ src-dotfiles     local */src-dotfiles  cached * (glob)
   ✓ overlay-machine  local */overlay-machine  cached * (glob)
+  ✓ src-dotfiles     local */src-dotfiles  cached * (glob)
 
 Targets
   ✓ src-dotfiles → home        target-home     up to date
