@@ -56,8 +56,8 @@ use crate::error::{Error, Result};
 use crate::mount::NormalPath;
 use crate::paths::state_root_for;
 use crate::projection::model::TargetName;
-use crate::source::SourceName;
 use crate::source::{GitBackend, HttpBackend, RouterBackend};
+use crate::source::{SourceName, VersionRange};
 use crate::sync::state::lifecycle::{self, ProjectRoot, StateDirPath, StateRoot};
 use crate::sync::state::{FileStateStore, StateError, StateLock, StateStore};
 use crate::sync::{
@@ -103,6 +103,9 @@ pub enum Command {
         branch: Option<String>,
         #[arg(long)]
         tag: Option<String>,
+        /// Follow the newest version tag a Cargo-style range allows, such as `0.1`.
+        #[arg(long, value_name = "RANGE")]
+        version: Option<VersionRange>,
         /// Scope the NEW source's offer to `root` (source-owned, not a binding).
         #[arg(long)]
         root: Option<String>,
@@ -242,6 +245,9 @@ pub enum Command {
         tag: Option<String>,
         #[arg(long)]
         rev: Option<String>,
+        /// Follow the newest version tag a Cargo-style range allows, such as `0.1`.
+        #[arg(long, value_name = "RANGE")]
+        version: Option<VersionRange>,
         /// Offer of a transitive source to bind; `default` when omitted.
         #[arg(long)]
         offer: Option<String>,
@@ -296,6 +302,9 @@ pub enum SourceCmd {
         branch: Option<String>,
         #[arg(long)]
         tag: Option<String>,
+        /// Follow the newest version tag a Cargo-style range allows, such as `0.1`.
+        #[arg(long, value_name = "RANGE")]
+        version: Option<VersionRange>,
         /// Scope the NEW source's offer to `root` (source-owned, not a binding).
         #[arg(long)]
         root: Option<String>,
@@ -538,6 +547,7 @@ fn dispatch_add(cmd: Command) -> Result<()> {
         name,
         branch,
         tag,
+        version,
         root,
         include,
         exclude,
@@ -561,6 +571,7 @@ fn dispatch_add(cmd: Command) -> Result<()> {
         name,
         branch,
         tag,
+        version,
         root,
         include,
         exclude,
@@ -579,7 +590,7 @@ fn run_verify() -> Result<CliOutcome> {
 
     let registry = open_project_registry(&config)?;
     let (base_lock, local_lock) = load_locks(&cwd)?;
-    let lock = base_lock.map_or_else(
+    let mut lock = base_lock.map_or_else(
         || local_lock.clone(),
         |base| Some(crate::lock::merge_locks(&base, local_lock.as_ref())),
     );
@@ -593,7 +604,7 @@ fn run_verify() -> Result<CliOutcome> {
         &mut parsed,
         &mut remotes,
         &backend,
-        lock.as_ref(),
+        lock.as_mut(),
     );
 
     let report = crate::sync::verify(&config, &registry, lock.as_ref(), &backend)?;
@@ -636,6 +647,7 @@ fn dispatch_bind(cmd: Command) -> Result<()> {
         branch,
         tag,
         rev,
+        version,
         offer,
     } = cmd
     else {
@@ -651,6 +663,7 @@ fn dispatch_bind(cmd: Command) -> Result<()> {
             branch,
             tag,
             rev,
+            version,
             take: take
                 .iter()
                 .map(|t| config_edit::TakeArg::parse(t))
@@ -668,6 +681,7 @@ fn run_source(cmd: SourceCmd) -> Result<()> {
             name,
             branch,
             tag,
+            version,
             root,
             include,
             exclude,
@@ -679,6 +693,7 @@ fn run_source(cmd: SourceCmd) -> Result<()> {
             name,
             branch,
             tag,
+            version,
             root,
             include,
             exclude,

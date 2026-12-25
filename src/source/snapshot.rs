@@ -6,6 +6,7 @@ use super::{
 };
 
 use super::model::{SourceEntryKind, SourceEntryMeta, SourceInventory, SourcePath};
+use super::version::VersionRange;
 use super::{Result, hash_framed_entry};
 
 pub(super) fn frame_tag(kind: SourceEntryKind) -> &'static [u8] {
@@ -91,6 +92,9 @@ pub enum SourceLocation {
 pub enum RevisionSpec {
     Branch(String),
     Tag(String),
+    /// The newest version tag the range allows. A refresh picks it; a cached read repeats the
+    /// last refresh's pick.
+    Version(VersionRange),
     Commit(Commit),
     Default,
     None,
@@ -112,6 +116,11 @@ pub struct ResolveRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedRevision {
     Commit(Commit),
+    /// The tag a [`RevisionSpec::Version`] picked and the commit it points at.
+    Version {
+        tag: String,
+        commit: Commit,
+    },
     WorktreeHead(Option<Commit>),
 }
 

@@ -12,6 +12,7 @@ pub mod inspect;
 pub mod journal;
 pub mod model;
 pub(crate) mod observe;
+mod pins;
 mod plan;
 mod preview;
 pub mod progress;
@@ -1032,7 +1033,7 @@ fn sweep_target_parents(
     Ok(())
 }
 
-fn effective_lock(input: &SyncRunInput<'_>) -> Option<Lock> {
+fn merged_lock(input: &SyncRunInput<'_>) -> Option<Lock> {
     match (&input.locks.base, &input.locks.local) {
         (Some(base), local) => Some(merge_locks(base, local.as_ref())),
         (None, Some(local)) => Some(local.clone()),
@@ -1198,19 +1199,27 @@ where
         &build::Scope::Own,
     )?;
     let mut remotes = resolved_remotes(&effective_config, &parsed)?;
-    let effective_lock = effective_lock(input);
+    let mut lock = merged_lock(input);
+    if let Some(lock) = &mut lock {
+        pins::follow_ranges(lock, &parsed, effective_config.targets.values(), &[]);
+    }
     input.sink().phase_started(Phase::Compose);
     let mut graph = transitive::resolve_transitive_graph(
         &effective_config,
         &parsed,
         backend,
         input.source_policy(),
-        effective_lock.as_ref(),
+        lock.as_ref(),
     )?;
     let hook_candidates = take_hook_candidates(&mut graph, &mut events);
     let import_refs = graph.import_refs.clone();
     let build_inputs = std::mem::take(&mut graph.build_inputs);
-    let instances = graph.inject(&mut effective_config, &mut parsed, &mut remotes);
+    let instances = graph.inject(
+        &mut effective_config,
+        &mut parsed,
+        &mut remotes,
+        lock.as_mut(),
+    );
     input.sink().phase_finished(Phase::Compose);
     builds.extend(build::run(
         input,
@@ -1230,6 +1239,7 @@ where
         parsed,
         remotes,
         instances,
+        lock,
         import_refs,
         hook_candidates,
         builds,
@@ -1254,6 +1264,7 @@ struct SyncWorkspace {
     parsed: BTreeMap<String, ParsedSource>,
     remotes: BTreeMap<String, String>,
     instances: BTreeMap<String, String>,
+    lock: Option<Lock>,
     import_refs: Vec<resolve::ImportResolution>,
     hook_candidates: Vec<transitive::TransitiveHookCandidate>,
     builds: build::Builds,
@@ -1277,11 +1288,11 @@ fn sync_workspace<R: StateStore>(
         parsed,
         remotes,
         instances,
+        lock: effective_lock,
         import_refs,
         hook_candidates,
         builds,
     } = workspace;
-    let effective_lock = effective_lock(input);
     for warning in validate_link_mode(input.base_config, &parsed, &remotes)? {
         events.push_warning(SyncWarning::LinkPathNotPortable {
             source: warning.source,
@@ -2013,15 +2024,22 @@ pub(crate) fn inject_composed_graph(
     parsed: &mut BTreeMap<String, ParsedSource>,
     remotes: &mut BTreeMap<String, String>,
     backend: &dyn SourceStore,
-    lock: Option<&Lock>,
+    mut lock: Option<&mut Lock>,
 ) -> Vec<transitive::ComposedTarget> {
-    let Ok(graph) =
-        transitive::resolve_transitive_graph(config, parsed, backend, SourcePolicy::Frozen, lock)
-    else {
+    if let Some(lock) = lock.as_deref_mut() {
+        pins::follow_ranges(lock, parsed, config.targets.values(), &[]);
+    }
+    let Ok(graph) = transitive::resolve_transitive_graph(
+        config,
+        parsed,
+        backend,
+        SourcePolicy::Frozen,
+        lock.as_deref(),
+    ) else {
         return Vec::new();
     };
     let composed = graph.targets.clone();
-    graph.inject(config, parsed, remotes);
+    graph.inject(config, parsed, remotes, lock);
     composed
 }
 

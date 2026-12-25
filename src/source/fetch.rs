@@ -1,6 +1,7 @@
 //! Fetches that gix's high-level `receive()` cannot express: a filtered pack
 //! (`blob:none`) and a pack of explicitly wanted objects.
 
+use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::sync::atomic::AtomicBool;
 
@@ -9,13 +10,18 @@ use gix::protocol::fetch::{
 };
 use gix::protocol::transport::client::blocking_io::{Transport, connect};
 
+use super::cache::{record_picks, tag_refspec, version_tags};
+use super::version::RangeQuery;
 use super::{Result, SourceError, SourceName};
+
+const TAG_LISTING: &str = "refs/tags/*:refs/tags/*";
 
 #[cfg_attr(feature = "trace", tracing::instrument(skip_all, fields(source = %source)))]
 pub(super) fn fetch_blobless(
     source: &SourceName,
     repo: &gix::Repository,
-    refspecs: &[&str],
+    refspecs: &[String],
+    ranges: &RangeQuery,
     shallow: &Shallow,
     action: &str,
 ) -> Result<Session> {
@@ -23,14 +29,32 @@ pub(super) fn fetch_blobless(
         .find_remote("origin")
         .map_err(|e| fail(source, "find origin", e))?
         .with_fetch_tags(Tags::None);
+    let mut wanted: BTreeSet<String> = refspecs.iter().cloned().collect();
+    let listing = (!ranges.is_empty()).then_some(TAG_LISTING);
     remote
-        .replace_refspecs(refspecs.iter().copied(), gix::remote::Direction::Fetch)
+        .replace_refspecs(
+            wanted.iter().map(String::as_str).chain(listing),
+            gix::remote::Direction::Fetch,
+        )
         .map_err(|e| fail(source, "set refspecs", e))?;
     let mut session = Session::open(source, &remote, action)?;
-    let ref_map = session.ref_map(source, &remote)?;
+    let mut ref_map = session.ref_map(source, &remote)?;
+    let tags = version_tags(&ref_map);
+    let picks = ranges.pick(source, &tags)?;
+    if !picks.is_empty() {
+        wanted.extend(picks.iter().filter_map(|pick| pick.tag).map(tag_refspec));
+        remote
+            .replace_refspecs(
+                wanted.iter().map(String::as_str),
+                gix::remote::Direction::Fetch,
+            )
+            .map_err(|e| fail(source, "set refspecs", e))?;
+        ref_map = session.narrow(source, ref_map, &remote)?;
+    }
     let mut negotiate = RefNegotiate::new(repo, &ref_map, shallow);
     session.receive(source, repo, &mut negotiate, shallow)?;
     update_refs(source, repo, &ref_map)?;
+    record_picks(source, repo, &picks)?;
     Ok(session)
 }
 
@@ -210,6 +234,25 @@ impl Session {
             .map_err(|e| fail(source, "list refs", e))?
             .fetch_blocking(gix::progress::Discard, &mut self.transport.inner, false)
             .map_err(|e| fail(source, "list refs", e))
+    }
+
+    /// Maps the refs `listed` holds by the refspecs `remote` has now. A protocol v1 server
+    /// lists its refs only once, with the handshake.
+    fn narrow(
+        &self,
+        source: &SourceName,
+        listed: RefMap,
+        remote: &gix::Remote<'_>,
+    ) -> Result<RefMap> {
+        RefMap::from_refs(
+            listed.remote_refs,
+            &self.handshake.capabilities,
+            refmap::init::Context {
+                fetch_refspecs: remote.refspecs(gix::remote::Direction::Fetch).to_vec(),
+                extra_refspecs: Vec::new(),
+            },
+        )
+        .map_err(|e| fail(source, "map refs", e))
     }
 
     fn receive(

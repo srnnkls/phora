@@ -113,7 +113,7 @@ impl Config {
     /// # Errors
     ///
     /// Returns [`Error::Config`] if the document is not valid TOML, contains an
-    /// unknown key, or a source sets more than one of `branch`/`tag`/`rev`.
+    /// unknown key, or a source sets more than one of `branch`/`tag`/`rev`/`version`.
     pub fn parse(s: &str) -> Result<Self> {
         if let Ok(doc) = toml::from_str::<toml::Value>(s) {
             reject_legacy_binding_arrays(&doc)?;
@@ -642,13 +642,7 @@ fn reject_build_ref(source_name: &str, binding: &Binding, source: &Source) -> Re
     if source.build.is_none() {
         return Ok(());
     }
-    let field = if binding.branch.is_some() {
-        "branch"
-    } else if binding.tag.is_some() {
-        "tag"
-    } else if binding.rev.is_some() {
-        "rev"
-    } else {
+    let Some(field) = binding.ref_keys().next() else {
         return Ok(());
     };
     Err(Error::Config(format!(
@@ -660,12 +654,8 @@ fn reject_url_slice(source_name: &str, binding: &Binding, source: &Source) -> Re
     if source.url.is_none() {
         return Ok(());
     }
-    let field = if binding.branch.is_some() {
-        "branch"
-    } else if binding.tag.is_some() {
-        "tag"
-    } else if binding.rev.is_some() {
-        "rev"
+    let field = if let Some(key) = binding.ref_keys().next() {
+        key
     } else if binding.template.is_some() {
         "template"
     } else {
@@ -680,13 +670,7 @@ fn reject_link_ref(source_name: &str, binding: &Binding, source: &Source) -> Res
     if source.deploy != Some(DeployMode::Link) {
         return Ok(());
     }
-    let field = if binding.branch.is_some() {
-        "branch"
-    } else if binding.tag.is_some() {
-        "tag"
-    } else if binding.rev.is_some() {
-        "rev"
-    } else {
+    let Some(field) = binding.ref_keys().next() else {
         return Ok(());
     };
     Err(Error::Config(format!(
@@ -695,14 +679,7 @@ fn reject_link_ref(source_name: &str, binding: &Binding, source: &Source) -> Res
 }
 
 fn reject_multi_ref(source_name: &str, binding: &Binding) -> Result<()> {
-    let set: Vec<&str> = [
-        ("branch", binding.branch.is_some()),
-        ("tag", binding.tag.is_some()),
-        ("rev", binding.rev.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(name, present)| present.then_some(name))
-    .collect();
+    let set: Vec<&str> = binding.ref_keys().collect();
     if set.len() > 1 {
         let fields = set
             .iter()
@@ -710,7 +687,7 @@ fn reject_multi_ref(source_name: &str, binding: &Binding) -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ");
         return Err(Error::Config(format!(
-            "source `{source_name}`: sets more than one of branch/tag/rev ({fields})"
+            "source `{source_name}`: sets more than one of branch/tag/rev/version ({fields})"
         )));
     }
     Ok(())

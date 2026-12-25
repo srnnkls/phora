@@ -112,12 +112,12 @@ fn offline_emitted(
     let mut parsed = config.parsed_sources()?;
     let mut remotes = resolved_remotes(config, &parsed)?;
     let (base_lock, local_lock) = load_locks(cwd)?;
-    let lock = base_lock.map_or_else(
+    let mut lock = base_lock.map_or_else(
         || local_lock.clone(),
         |base| Some(merge_locks(&base, local_lock.as_ref())),
     );
     let backend = build_router(config, cache_git)?;
-    crate::sync::inject_composed_graph(config, &mut parsed, &mut remotes, &backend, lock.as_ref());
+    crate::sync::inject_composed_graph(config, &mut parsed, &mut remotes, &backend, lock.as_mut());
     let plans = preview_targets(config, &parsed, &remotes, &backend, lock.as_ref(), false)?;
     let recorded: BTreeSet<(String, String)> = registry
         .all_artifacts()?
@@ -159,7 +159,7 @@ pub(super) fn inject_offline_graph(
     let mut parsed = config.parsed_sources()?;
     let mut remotes = resolved_remotes(config, &parsed)?;
     let (base_lock, local_lock) = load_locks(cwd)?;
-    let lock = base_lock.map_or_else(
+    let mut lock = base_lock.map_or_else(
         || local_lock.clone(),
         |base| Some(merge_locks(&base, local_lock.as_ref())),
     );
@@ -169,7 +169,7 @@ pub(super) fn inject_offline_graph(
         &mut parsed,
         &mut remotes,
         &backend,
-        lock.as_ref(),
+        lock.as_mut(),
     ))
 }
 
@@ -192,7 +192,7 @@ pub(super) fn run_preview(sel: &PreviewSelectors, json: bool) -> Result<()> {
     let mut parsed = config.parsed_sources()?;
     let mut remotes = resolved_remotes(&config, &parsed)?;
     let (base_lock, local_lock) = load_locks(&cwd)?;
-    let lock = base_lock.map_or_else(
+    let mut lock = base_lock.map_or_else(
         || local_lock.clone(),
         |base| Some(merge_locks(&base, local_lock.as_ref())),
     );
@@ -204,7 +204,7 @@ pub(super) fn run_preview(sel: &PreviewSelectors, json: bool) -> Result<()> {
         &mut parsed,
         &mut remotes,
         &backend,
-        lock.as_ref(),
+        lock.as_mut(),
     );
     let plan = preview_plan(&config, &parsed, &remotes, &backend, lock.as_ref(), sel)?;
 
@@ -226,7 +226,7 @@ pub(super) fn run_explain(target: &str, source: &str, path: Option<&str>) -> Res
     let mut parsed = config.parsed_sources()?;
     let mut remotes = resolved_remotes(&config, &parsed)?;
     let (base_lock, local_lock) = load_locks(&cwd)?;
-    let lock = base_lock.map_or_else(
+    let mut lock = base_lock.map_or_else(
         || local_lock.clone(),
         |base| Some(merge_locks(&base, local_lock.as_ref())),
     );
@@ -238,7 +238,7 @@ pub(super) fn run_explain(target: &str, source: &str, path: Option<&str>) -> Res
         &mut parsed,
         &mut remotes,
         &backend,
-        lock.as_ref(),
+        lock.as_mut(),
     );
     let ctx = OfflineCtx {
         config: &config,
@@ -1657,6 +1657,7 @@ mod explain_tests {
                 r#ref: None,
                 instance: None,
                 build: None,
+                tag: None,
             }],
             trusted_hooks: Vec::new(),
             candidate_hooks: Vec::new(),

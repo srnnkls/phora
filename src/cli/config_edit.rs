@@ -6,7 +6,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value, value};
 use super::add::AddTarget;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::source::Protocol;
+use crate::source::{Protocol, VersionRange};
 
 fn parse_doc(doc_text: &str) -> Result<DocumentMut> {
     doc_text
@@ -90,6 +90,12 @@ pub fn upsert_source(
 
     ensure_sources_table(&mut doc);
     doc["sources"][name] = Item::Table(table);
+    Ok(doc.to_string())
+}
+
+pub fn set_source_version(doc_text: &str, name: &str, range: &VersionRange) -> Result<String> {
+    let mut doc = parse_doc(doc_text)?;
+    doc["sources"][name]["version"] = value(range.as_str());
     Ok(doc.to_string())
 }
 
@@ -305,6 +311,7 @@ pub struct BindRefinement {
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub rev: Option<String>,
+    pub version: Option<VersionRange>,
     pub take: Vec<TakeArg>,
     pub history: bool,
     pub offer: Option<String>,
@@ -316,6 +323,7 @@ impl BindRefinement {
             && self.branch.is_none()
             && self.tag.is_none()
             && self.rev.is_none()
+            && self.version.is_none()
             && self.take.is_empty()
             && !self.history
             && self.offer.is_none()
@@ -341,6 +349,9 @@ fn keyed_binding_value(source: &str, identity: &str, refinement: &BindRefinement
     }
     if let Some(rev) = &refinement.rev {
         table.insert("rev", rev.as_str().into());
+    }
+    if let Some(range) = &refinement.version {
+        table.insert("version", range.as_str().into());
     }
     if let Some(offer) = &refinement.offer {
         table.insert("offer", offer.as_str().into());
@@ -422,6 +433,10 @@ fn merge_refinement(binding: &mut dyn toml_edit::TableLike, refinement: &BindRef
         ("branch", refinement.branch.as_deref()),
         ("tag", refinement.tag.as_deref()),
         ("rev", refinement.rev.as_deref()),
+        (
+            "version",
+            refinement.version.as_ref().map(VersionRange::as_str),
+        ),
         ("offer", refinement.offer.as_deref()),
     ] {
         if let Some(value) = value

@@ -148,7 +148,7 @@ pub(super) fn run_sync(
 
 type RootPins = BTreeMap<(String, Option<String>), (String, String)>;
 
-/// Consumer-root pins keyed by `(source, ref)`, mapped to `(resolved ref, commit)`.
+/// Consumer-root pins keyed by `(source, ref)`, mapped to `(ref label, commit)`.
 fn collect_root_pins(base: Option<&Lock>, local: Option<&Lock>) -> RootPins {
     base.into_iter()
         .chain(local)
@@ -157,7 +157,7 @@ fn collect_root_pins(base: Option<&Lock>, local: Option<&Lock>) -> RootPins {
         .map(|entry| {
             (
                 (entry.name.clone(), entry.r#ref.clone()),
-                (entry.resolved.clone(), entry.commit.clone()),
+                (entry.label().to_owned(), entry.commit.clone()),
             )
         })
         .collect()
@@ -429,7 +429,7 @@ pub(super) fn run_rebuild_registry(lock_timeout: Duration) -> Result<()> {
     let (registry, _guard) = lock_project_registry(&config, lock_timeout)?;
 
     let (base_lock, local_lock) = load_locks(&cwd)?;
-    let lock = match base_lock {
+    let mut lock = match base_lock {
         Some(base) => merge_locks(&base, local_lock.as_ref()),
         None => local_lock
             .ok_or_else(|| Error::Lock("no lock file found; run sync first".to_owned()))?,
@@ -444,7 +444,7 @@ pub(super) fn run_rebuild_registry(lock_timeout: Duration) -> Result<()> {
         &mut parsed,
         &mut remotes,
         &backend,
-        Some(&lock),
+        Some(&mut lock),
     );
     let report =
         crate::sync::rebuild_registry_with(&config, &parsed, &remotes, &lock, &backend, &registry)?;

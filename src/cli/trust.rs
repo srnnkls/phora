@@ -989,6 +989,7 @@ mod tests {
             r#ref: None,
             instance: Some(instance.to_owned()),
             build: None,
+            tag: None,
         }
     }
 

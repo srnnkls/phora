@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use super::TargetHooks;
 use super::source::{ParsedSource, Refspec, Source};
+use crate::source::VersionRange;
 
 const TMPL_SUFFIX: &str = ".tmpl";
 
@@ -122,15 +123,7 @@ impl OfferBinding {
 
     #[must_use]
     pub fn refspec(&self) -> Option<Refspec> {
-        let binding = &self.binding;
-        [
-            binding.rev.clone().map(Refspec::Rev),
-            binding.tag.clone().map(Refspec::Tag),
-            binding.branch.clone().map(Refspec::Branch),
-        ]
-        .into_iter()
-        .flatten()
-        .next()
+        binding_refspec(&self.binding)
     }
 
     /// Refines only the ref of an already resolved source.
@@ -148,10 +141,12 @@ impl OfferBinding {
         source.branch = None;
         source.tag = None;
         source.rev = None;
+        source.version = None;
         match refspec {
             Refspec::Branch(value) => source.branch = Some(value),
             Refspec::Tag(value) => source.tag = Some(value),
             Refspec::Rev(value) => source.rev = Some(value),
+            Refspec::Version(range) => source.version = Some(range),
             Refspec::Default | Refspec::None => {}
         }
         Ok(source)
@@ -236,6 +231,7 @@ pub struct Binding {
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub rev: Option<String>,
+    pub version: Option<VersionRange>,
     #[serde(default)]
     pub template: Option<TemplateOptIn>,
     #[serde(default)]
@@ -257,6 +253,17 @@ impl Binding {
     #[must_use]
     pub fn effective_source<'a>(&'a self, identity: &'a str) -> &'a str {
         self.source.as_deref().unwrap_or(identity)
+    }
+
+    pub(super) fn ref_keys(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("branch", self.branch.is_some()),
+            ("tag", self.tag.is_some()),
+            ("rev", self.rev.is_some()),
+            ("version", self.version.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
     }
 
     /// A history binding deploys its git checkout verbatim, so nothing renders.
@@ -371,6 +378,8 @@ impl SourceFields for Source {
             Refspec::Rev(rev.clone())
         } else if let Some(tag) = &self.tag {
             Refspec::Tag(tag.clone())
+        } else if let Some(range) = &self.version {
+            Refspec::Version(range.clone())
         } else if let Some(branch) = &self.branch {
             Refspec::Branch(branch.clone())
         } else {
@@ -510,6 +519,8 @@ fn binding_refspec(binding: &Binding) -> Option<Refspec> {
         Some(Refspec::Rev(rev.clone()))
     } else if let Some(tag) = &binding.tag {
         Some(Refspec::Tag(tag.clone()))
+    } else if let Some(range) = &binding.version {
+        Some(Refspec::Version(range.clone()))
     } else {
         binding.branch.as_ref().map(|b| Refspec::Branch(b.clone()))
     }

@@ -160,7 +160,7 @@ to bound its wait for another phora process.
 
 | Term | Meaning |
 | --- | --- |
-| *source* | a git repository, local directory or HTTPS download, pinned by `branch`, `tag` or `rev` |
+| *source* | a git repository, local directory or HTTPS download, pinned by `branch`, `tag`, `rev` or a `version` range |
 | *offer* | the files a source makes available after `root`, `include` and `exclude` |
 | *target* | a directory that artifacts deploy into, listing the sources it uses |
 | *binding* | one source used by one target, with an optional `take` |

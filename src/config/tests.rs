@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::lock::encode_ref;
 
 fn raw_source(body: &str) -> Source {
     let toml = format!("version = 1\n\n[sources.s]\n{body}");
@@ -3907,6 +3908,7 @@ mod per_binding_refinement {
                     history: false,
                     offer: None,
                     composed_take: None,
+                    version: None,
                 },
             )])),
         };
@@ -3952,6 +3954,7 @@ mod per_binding_refinement {
                     history: false,
                     offer: None,
                     composed_take: None,
+                    version: None,
                 },
             )])),
         };
@@ -6469,5 +6472,112 @@ fn home_expansion_resolves_targets_consistently() {
         let config = Config::parse(&format!("[targets.home]\npath = {value:?}\n"))
             .expect("home-relative target parses");
         assert_eq!(config.targets["home"].expanded_path(), home.join(relative));
+    }
+}
+
+#[test]
+fn a_source_and_a_binding_declare_a_version_range() {
+    let config = Config::parse(
+        "[sources.loqui]\ngit = \"https://github.com/srnnkls/loqui.git\"\nversion = \"0.1\"\n\
+         [targets.stable]\npath = \"stable\"\nsources = [\"loqui\"]\n\
+         [targets.next]\npath = \"next\"\nsources.loqui = { version = \">=0.2, <0.4\" }\n",
+    )
+    .expect("a range parses on a source and on a binding");
+    let parsed = config.parsed_sources().expect("sources parse");
+    let effective = |target: &str| {
+        encode_ref(&config.targets[target].resolve_sources(&parsed)[0].effective_ref)
+    };
+    assert_eq!(effective("stable"), "version:0.1");
+    assert_eq!(effective("next"), "version:>=0.2, <0.4");
+}
+
+#[test]
+fn a_version_range_excludes_every_other_ref() {
+    let source = "[sources.loqui]\ngit = \"https://github.com/srnnkls/loqui.git\"\n";
+    let target = "[targets.t]\npath = \"t\"\n";
+    for other in ["branch", "tag", "rev"] {
+        let refs = format!("version = \"0.1\"\n{other} = \"x\"\n");
+        let bound =
+            format!("{source}{target}sources.loqui = {{ version = \"0.1\", {other} = \"x\" }}\n");
+        for (config, where_) in [(format!("{source}{refs}"), "source"), (bound, "binding")] {
+            let error = Config::parse(&config)
+                .and_then(|config| config.validate())
+                .expect_err("two refs conflict")
+                .to_string();
+            assert!(
+                error.contains("loqui")
+                    && error.contains("sets more than one of branch/tag/rev/version"),
+                "{other} on the {where_}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_version_range_needs_a_git_source() {
+    let url = "[sources.x]\nurl = \"https://example.com/x.tar.gz\"\n";
+    let link = "[sources.x]\npath = \"/x\"\ndeploy = \"link\"\n";
+    let build = "[sources.y]\npath = \"/y\"\n[sources.x]\n\
+                 build = { inputs = [\"y\"], run = \"true\" }\n";
+    let own = "version = \"0.1\"\n";
+    let bound = "[targets.t]\npath = \"t\"\nsources.x = { version = \"0.1\" }\n";
+    for (source, refinement, kind) in [
+        (url, own, "url"),
+        (url, bound, "url"),
+        (build, own, "build"),
+        (build, bound, "build"),
+        (link, bound, "link"),
+    ] {
+        let error = Config::parse(&format!("{source}{refinement}"))
+            .and_then(|config| config.validate())
+            .expect_err("no range outside a git source")
+            .to_string();
+        assert!(
+            error.contains("`version`") && error.contains(&format!("on a `{kind}` source")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_version_range_is_a_config_error() {
+    for table in [
+        "[sources.x]\ngit = \"g\"\nversion = \"v0.1\"\n",
+        "[sources.x]\ngit = \"g\"\n[targets.t]\npath = \"t\"\nsources.x = { version = \"v0.1\" }\n",
+    ] {
+        let error = Config::parse(table).expect_err("`v0.1` is no range");
+        assert!(matches!(&error, Error::Config(_)), "{error}");
+        assert!(
+            error.to_string().contains("invalid version range `v0.1`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_local_ref_replaces_a_version_range_and_the_reverse() {
+    let declared = |field: &str| {
+        Config::parse(&format!(
+            "[sources.loqui]\ngit = \"https://github.com/srnnkls/loqui.git\"\n{field}\n"
+        ))
+        .expect("source parses")
+    };
+    let overlay = |field: &str| {
+        Config::parse_local(&format!("[sources.loqui]\n{field}\n")).expect("overlay parses")
+    };
+    for (base, local, expected) in [
+        ("version = \"0.1\"", "branch = \"main\"", "branch:main"),
+        ("tag = \"v0.1.0\"", "version = \"0.2\"", "version:0.2"),
+        ("version = \"0.1\"", "version = \"0.2\"", "version:0.2"),
+        ("version = \"0.1\"", "include = [\"x\"]", "version:0.1"),
+    ] {
+        let merged = merge_configs(declared(base), Some(overlay(local)));
+        merged.validate().expect("one ref remains");
+        let parsed = merged.parsed_sources().expect("one source parses");
+        assert_eq!(
+            encode_ref(&parsed["loqui"].refspec()),
+            expected,
+            "{base} + {local}"
+        );
     }
 }

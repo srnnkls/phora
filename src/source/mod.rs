@@ -12,6 +12,7 @@ mod resolve;
 mod router;
 mod snapshot;
 pub(crate) mod transitive;
+mod version;
 mod worktree;
 mod worktree_deploy;
 
@@ -29,6 +30,8 @@ pub use snapshot::{
     ResolvedSource, RevisionSpec, SnapshotId, SourceDirectoryEntry, SourceDirectoryEntryKind,
     SourceEntry, SourceIdentity, SourceLocation, SourceStore, SourceTimestamp, digest_snapshot,
 };
+pub(crate) use version::tagged_version;
+pub use version::{Unmatched, VersionRange, VersionRangeError};
 pub(crate) use worktree::walk_worktree;
 pub use worktree::{capture_worktree, is_local_path};
 pub use worktree_deploy::{
@@ -64,6 +67,13 @@ pub enum SourceError {
         source_name: String,
         commit: String,
         path: PathBuf,
+    },
+
+    #[error("source {source_name}: no version tag matches `{range}`; {reason}")]
+    NoMatchingVersion {
+        source_name: String,
+        range: VersionRange,
+        reason: Box<Unmatched>,
     },
 
     #[error("config error: dependency at `{remote}` has no phora.toml")]

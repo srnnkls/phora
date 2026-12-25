@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::diagnostic::SelectionDiagnostic;
 use crate::error::{Error, Result};
-use crate::source::ExportPolicy;
+use crate::source::{ExportPolicy, VersionRange};
 
 use super::HookCommand;
 use super::host::Host;
@@ -33,6 +33,7 @@ pub struct Source {
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub rev: Option<String>,
+    pub version: Option<VersionRange>,
     pub root: Option<PathBuf>,
     #[serde(default)]
     pub include: Option<Vec<String>>,
@@ -267,6 +268,7 @@ pub struct ParsedSource {
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub rev: Option<String>,
+    pub version: Option<VersionRange>,
     pub root: Option<PathBuf>,
     include: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
@@ -304,6 +306,7 @@ impl ParsedSource {
             branch: source.branch.clone(),
             tag: source.tag.clone(),
             rev: source.rev.clone(),
+            version: source.version.clone(),
             root: source.root.clone(),
             include: source.include.clone(),
             exclude: source.exclude.clone(),
@@ -386,6 +389,7 @@ impl ParsedSource {
         self.branch = None;
         self.tag = None;
         self.rev = None;
+        self.version = None;
     }
 
     #[must_use]
@@ -416,6 +420,8 @@ impl ParsedSource {
             Refspec::Rev(rev.clone())
         } else if let Some(tag) = &self.tag {
             Refspec::Tag(tag.clone())
+        } else if let Some(range) = &self.version {
+            Refspec::Version(range.clone())
         } else if let Some(branch) = &self.branch {
             Refspec::Branch(branch.clone())
         } else {
@@ -566,7 +572,7 @@ impl Source {
         let local_local_kind = local.path.is_some() && !local_forge_kind;
         let local_url_kind = local.url.is_some();
         let local_build_kind = local.build.is_some();
-        let local_ref = local.branch.is_some() || local.tag.is_some() || local.rev.is_some();
+        let local_ref = local.ref_keys().next().is_some();
         if local_git_kind || local_forge_kind || local_local_kind || local_url_kind {
             self.build = None;
         }
@@ -581,6 +587,7 @@ impl Source {
             self.branch = None;
             self.tag = None;
             self.rev = None;
+            self.version = None;
         } else if local_git_kind {
             self.git = local.git;
             self.host = None;
@@ -614,6 +621,7 @@ impl Source {
             self.branch = None;
             self.tag = None;
             self.rev = None;
+            self.version = None;
             self.root = None;
         }
         if local.digest.is_some() {
@@ -626,6 +634,7 @@ impl Source {
             self.branch = local.branch;
             self.tag = local.tag;
             self.rev = local.rev;
+            self.version = local.version;
         }
         if local.root.is_some() {
             self.root = local.root;
@@ -652,8 +661,20 @@ impl Source {
             self.branch = None;
             self.tag = None;
             self.rev = None;
+            self.version = None;
         }
         self
+    }
+
+    fn ref_keys(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("branch", self.branch.is_some()),
+            ("tag", self.tag.is_some()),
+            ("rev", self.rev.is_some()),
+            ("version", self.version.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
     }
 
     #[must_use]
@@ -683,13 +704,9 @@ impl Source {
     /// Returns [`Error::Config`] for more than one kind, an incomplete forge
     /// group, a refspec/root on a `url`, an empty `url`, or a malformed digest.
     pub(super) fn classify(&self, name: &str) -> Result<Option<Remote>> {
-        if u8::from(self.branch.is_some())
-            + u8::from(self.tag.is_some())
-            + u8::from(self.rev.is_some())
-            > 1
-        {
+        if self.ref_keys().count() > 1 {
             return Err(Error::Config(format!(
-                "source `{name}` sets more than one of branch/tag/rev"
+                "source `{name}` sets more than one of branch/tag/rev/version"
             )));
         }
         let local = self.local_path();
@@ -709,13 +726,10 @@ impl Source {
             return classify_build(name, self, build).map(Some);
         }
         if let Some(url) = &self.url {
-            if self.branch.is_some()
-                || self.tag.is_some()
-                || self.rev.is_some()
-                || self.root.is_some()
-            {
+            if self.ref_keys().next().is_some() || self.root.is_some() {
                 return Err(Error::Config(format!(
-                    "source `{name}`: `branch`/`tag`/`rev`/`root` are meaningless on a `url` source"
+                    "source `{name}`: `branch`/`tag`/`rev`/`version`/`root` are meaningless on a \
+                     `url` source"
                 )));
             }
             if url.trim().is_empty() {
@@ -760,12 +774,8 @@ impl Source {
 }
 
 fn classify_build(name: &str, source: &Source, build: &BuildSpec) -> Result<Remote> {
-    let field = if source.branch.is_some() {
-        "branch"
-    } else if source.tag.is_some() {
-        "tag"
-    } else if source.rev.is_some() {
-        "rev"
+    let field = if let Some(key) = source.ref_keys().next() {
+        key
     } else if source.digest.is_some() {
         "digest"
     } else if source.protocol.is_some() {
@@ -801,6 +811,7 @@ fn classify_build(name: &str, source: &Source, build: &BuildSpec) -> Result<Remo
 pub enum Refspec {
     Branch(String),
     Tag(String),
+    Version(VersionRange),
     Rev(String),
     /// No ref named in config: follow the remote's advertised default branch.
     Default,
@@ -812,6 +823,7 @@ impl std::fmt::Display for Refspec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Branch(s) | Self::Tag(s) | Self::Rev(s) => write!(f, "{s}"),
+            Self::Version(range) => write!(f, "{range}"),
             Self::Default => write!(f, "default"),
             Self::None => write!(f, ""),
         }
@@ -845,6 +857,7 @@ mod offer_tests {
             deploy: None,
             transitive: None,
             build: None,
+            version: None,
         }
     }
 
@@ -1033,6 +1046,7 @@ mod merge_url_digest_tests {
             deploy: None,
             transitive: None,
             build: None,
+            version: None,
         }
     }
 

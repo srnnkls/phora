@@ -128,9 +128,12 @@ impl HttpBackend {
                 self.git
                     .resolve_commit(source, url, &Refspec::Rev(commit.to_string()))
             }
-            RevisionSpec::Branch(_) | RevisionSpec::Tag(_) | RevisionSpec::Default => Err(
-                SourceError::Source(format!("url source {source} cannot select a git revision")),
-            ),
+            RevisionSpec::Branch(_)
+            | RevisionSpec::Tag(_)
+            | RevisionSpec::Version(_)
+            | RevisionSpec::Default => Err(SourceError::Source(format!(
+                "url source {source} cannot select a git revision"
+            ))),
         }
     }
 }

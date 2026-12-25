@@ -14,6 +14,7 @@ use crate::config::{
 };
 use crate::error::{Error, Result};
 use crate::projection::offer::OfferSelection;
+use crate::source::transitive::ManifestPin;
 use crate::source::{
     Commit, ResolvePolicy, ResolveRequest, RevisionSpec, SourceLocation, SourceName, SourceStore,
 };
@@ -190,7 +191,16 @@ impl ResolvedGraph {
         config: &mut Config,
         parsed: &mut BTreeMap<String, ParsedSource>,
         remotes: &mut BTreeMap<String, String>,
+        lock: Option<&mut crate::lock::Lock>,
     ) -> BTreeMap<String, String> {
+        if let Some(lock) = lock {
+            super::pins::follow_ranges(
+                lock,
+                &self.sources,
+                self.targets.iter().map(|composed| &composed.target),
+                &self.import_refs,
+            );
+        }
         parsed.extend(self.sources);
         remotes.extend(self.remotes);
         for composed in self.targets {
@@ -328,55 +338,86 @@ fn acquire_root_import<'a>(
         .map(String::as_str)
         .ok_or_else(|| Error::Config(format!("no resolved remote for source `{imported}`")))?;
     crate::source::transitive::validate_dependency_remote(imported, &source, remote, 1)?;
-    let (snapshot, commit, manifest) = if source.deploy_mode() == DeployMode::Link {
+    let (snapshot, pin, manifest) = if source.deploy_mode() == DeployMode::Link {
         let manifest = read_worktree_manifest(imported, remote)?;
-        (
-            PackageSnapshot::Worktree(remote),
-            WORKTREE_COMMIT.to_owned(),
-            manifest,
-        )
+        (PackageSnapshot::Worktree(remote), None, manifest)
     } else {
-        let pin = locked_import_commit(root.config, imported, base, &source, root.effective_lock);
-        let (commit, manifest) =
-            acquire_import_manifest(imported, &source, remote, root.backend, root.policy, pin)?;
-        (PackageSnapshot::Mirror(remote), commit, manifest)
+        let held = locked_import_commit(
+            imported,
+            base,
+            &source,
+            root.effective_lock,
+            &root.config.hosts,
+            super::effective_protocol(base, root.config),
+        );
+        let (pin, manifest) =
+            acquire_import_manifest(imported, &source, remote, root.backend, root.policy, held)?;
+        (PackageSnapshot::Mirror(remote), Some(pin), manifest)
     };
-    graph.import_refs.push(ImportResolution {
-        source: imported.to_owned(),
-        refspec: source.refspec(),
-        commit: matches!(snapshot, PackageSnapshot::Mirror(_)).then(|| commit.clone()),
-    });
+    let commit = pin
+        .as_ref()
+        .map_or(WORKTREE_COMMIT, |pin| pin.commit.as_str());
     let instance = import_instance(
         "root",
         &import.identity,
         anchor_name,
         remote,
         &source.refspec(),
-        &commit,
+        commit,
     );
+    graph.import_refs.push(ImportResolution {
+        source: imported.to_owned(),
+        refspec: source.refspec(),
+        pin,
+    });
     Ok((manifest, snapshot, instance))
 }
 
 fn locked_import_commit<'l>(
-    config: &Config,
     imported: &str,
     base: &ParsedSource,
     source: &ParsedSource,
     effective_lock: Option<&'l crate::lock::Lock>,
+    hosts: &BTreeMap<String, Host>,
+    protocol: Protocol,
 ) -> Option<&'l str> {
     let discriminator = crate::lock::ref_discriminator(&source.refspec(), &base.refspec());
     effective_lock
         .and_then(|lock| lock.find_entry(imported, discriminator.as_deref()))
-        .filter(|entry| {
-            crate::lock::entry_matches(
-                base,
-                &source.refspec(),
-                entry,
-                &config.hosts,
-                super::effective_protocol(base, config),
-            )
-        })
+        .filter(|entry| crate::lock::entry_matches(base, &source.refspec(), entry, hosts, protocol))
         .map(|entry| entry.commit.as_str())
+}
+
+/// The commit a nested import's version range is locked at.
+fn locked_range_commit(
+    locked_name: &str,
+    base: &ParsedSource,
+    source: &ParsedSource,
+    declared: &[Refspec],
+    ctx: &WalkCtx<'_>,
+) -> Option<String> {
+    match source.refspec() {
+        Refspec::Version(_) => {
+            let mut lock = ctx.pins.lock?.clone();
+            lock.follow_ranges(locked_name, &base.refspec(), declared);
+            locked_import_commit(
+                locked_name,
+                base,
+                source,
+                Some(&lock),
+                ctx.consumer_hosts,
+                base.protocol()
+                    .or(ctx.default_protocol)
+                    .unwrap_or(Protocol::Https),
+            )
+            .map(str::to_owned)
+        }
+        Refspec::Branch(_)
+        | Refspec::Tag(_)
+        | Refspec::Rev(_)
+        | Refspec::Default
+        | Refspec::None => None,
+    }
 }
 
 /// A linked package is read live; only a local working tree can be linked.
@@ -404,7 +445,7 @@ fn acquire_import_manifest(
     backend: &dyn SourceStore,
     policy: SourcePolicy,
     pin: Option<&str>,
-) -> Result<(String, TransitiveManifest)> {
+) -> Result<(ManifestPin, TransitiveManifest)> {
     if policy.requires_pins() && pin.is_none() {
         return Err(unpinned_transitive(policy, imported, 1));
     }
@@ -776,7 +817,7 @@ fn namespace_dep_sources(
             ctx.graph.import_refs.push(ImportResolution {
                 source: namespaced.clone(),
                 refspec: import.resolve(&parsed)?.refspec(),
-                commit: None,
+                pin: None,
             });
         }
         ctx.graph.remotes.insert(namespaced.clone(), remote);
@@ -812,8 +853,9 @@ fn compose_nested_offers(
                 "source `{imported}`: target `{dep_target_name}` binds undefined source `{inner_name}`"
             ))
         })?;
+        let inner_base = ParsedSource::parse(inner_name, inner)?;
         let inner_parsed = import
-            .resolve(&ParsedSource::parse(inner_name, inner)?)
+            .resolve(&inner_base)
             .map_err(|e| at_depth(inner_name, depth + 1, &e.to_string()))?;
         let inner_remote = inner_remote(
             inner_name,
@@ -828,13 +870,28 @@ fn compose_nested_offers(
             &inner_remote,
             depth + 1,
         )?;
-        let (inner_commit, inner_manifest) = fetch_manifest(
+        let declared: Vec<Refspec> = layout
+            .targets
+            .values()
+            .flat_map(|target| target.offer_bindings.iter().flatten())
+            .filter(|sibling| sibling.source() == inner_name)
+            .map(|sibling| sibling.refspec().unwrap_or_else(|| inner_base.refspec()))
+            .collect();
+        let held = locked_range_commit(
+            &parent_instance.key(&Member::Named(inner_name.to_owned())),
+            &inner_base,
+            &inner_parsed,
+            &declared,
+            ctx,
+        );
+        let (inner_pin, inner_manifest) = fetch_manifest(
             inner_name,
             &inner_parsed,
             &inner_remote,
             ctx.backend,
             depth + 1,
             ctx.pins,
+            held.as_deref(),
         )?;
         let inner_layout = OfferLayout::new(&inner_manifest, import.offer())
             .map_err(|e| at_depth(inner_name, depth + 1, &e.to_string()))?;
@@ -844,7 +901,7 @@ fn compose_nested_offers(
             dep_target_name,
             &inner_remote,
             &inner_parsed.refspec(),
-            &inner_commit,
+            &inner_pin.commit,
         )
         .placed_at(&inner_layout.root);
         let inner_node = inner_instance.fetch_node().clone();
@@ -877,8 +934,8 @@ fn descend_for_validation(
     depth: usize,
 ) -> Result<()> {
     reject_depth_overflow(name, depth)?;
-    let (commit, manifest) = fetch_manifest(name, parsed, remote, ctx.backend, depth, ctx.pins)?;
-    let node = FetchNode::new(remote, &parsed.refspec().to_string(), &commit);
+    let (pin, manifest) = fetch_manifest(name, parsed, remote, ctx.backend, depth, ctx.pins, None)?;
+    let node = FetchNode::new(remote, &parsed.refspec().to_string(), &pin.commit);
     if !ctx.visited.insert(node) {
         return Ok(());
     }
@@ -918,12 +975,11 @@ impl PinGate<'_> {
             return Ok(None);
         }
         let remote_id = crate::source::NormalizedUrl::parse(remote);
-        let resolved_ref = refspec.to_string();
         let nested_suffix = format!("%{name}");
         let entry = self.lock.and_then(|lock| {
             lock.sources.iter().find(|s| {
-                let identity_ok = crate::source::NormalizedUrl::parse(&s.git) == remote_id
-                    && s.resolved == resolved_ref;
+                let identity_ok =
+                    crate::source::NormalizedUrl::parse(&s.git) == remote_id && s.pins_ref(refspec);
                 let scope_ok = if depth > 1 {
                     s.instance.is_some() && s.name.ends_with(&nested_suffix)
                 } else {
@@ -1122,9 +1178,12 @@ fn fetch_manifest(
     backend: &dyn SourceStore,
     depth: usize,
     pins: &PinGate<'_>,
-) -> Result<(String, TransitiveManifest)> {
-    let refspec = source.refspec();
-    let pinned = pins.require_pinned(name, remote, &refspec, depth)?;
+    held: Option<&str>,
+) -> Result<(ManifestPin, TransitiveManifest)> {
+    let pinned = match held {
+        Some(commit) => Some(commit),
+        None => pins.require_pinned(name, remote, &source.refspec(), depth)?,
+    };
     let source_name = SourceName::trusted(name.to_owned());
     crate::source::transitive::acquire_dependency_manifest(
         backend,
@@ -1395,6 +1454,7 @@ mod tests {
             r#ref: None,
             instance: instance.map(str::to_owned),
             build: None,
+            tag: None,
         }
     }
 
@@ -2061,6 +2121,7 @@ mod tests {
                 policy: SourcePolicy::Reuse,
                 lock: None,
             },
+            None,
         )
         .expect_err("the source backend failure must cross the sync boundary");
         let diagnostic = error.to_string();
@@ -2176,6 +2237,7 @@ mod tests {
                 policy: SourcePolicy::Reuse,
                 lock: None,
             },
+            None,
         )
         .expect_err("the malformed source manifest must cross the sync boundary")
     }

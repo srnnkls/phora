@@ -165,10 +165,25 @@ git = "https://github.com/sharkdp/bat.git"
 tag = "v0.24.0"
 ```
 
-Pin at most one of `branch`, `tag` or `rev`. With none, phora follows the
-remote's default branch. A `rev` is a full commit id: 40 hex characters, or 64
+Pin at most one of `branch`, `tag`, `rev` or `version`. With none, phora follows
+the remote's default branch. A `rev` is a full commit id: 40 hex characters, or 64
 for a SHA-256 repository. phora rejects an abbreviated one, because a short id is
 unique only until the repository grows another commit that starts the same way.
+
+`version` follows releases instead of one fixed tag:
+
+```toml
+[sources.loqui]
+repo = "srnnkls/loqui"
+version = "0.1"
+```
+
+phora lists the remote's tags, picks the newest one the range allows and locks
+its commit. The range reads as in Cargo: `"0.1"` means `^0.1`, any `0.1.x`, and
+`">=0.1, <0.3"` combines comparators. npm, Composer and Terraform read a bare
+version more narrowly. Where `version` on a Cargo git dependency only checks the
+manifest, here it picks the tag. [Version ranges](REFERENCE.md#version-ranges)
+lists which tags count and how prereleases match.
 
 All spellings of one repository share a single cached mirror, so switching
 between https, ssh and the `host` form never fetches it again.
@@ -218,8 +233,8 @@ source.
 - An archive with one top-level directory, such as `fzf-0.55.0/`, loses that
   directory, so a version bump keeps your paths stable.
 - The digest (`sha256:` or `blake3:`) is checked before anything is unpacked.
-- `branch`, `tag`, `rev` and `root` are errors on a URL source. `include` and
-  `exclude` still work.
+- `branch`, `tag`, `rev`, `version` and `root` are errors on a URL source.
+  `include` and `exclude` still work.
 
 The same bytes always import to the same commit, on any machine. A plain `sync`
 reuses the locked import. `phora update` downloads again, and the lock moves only
@@ -366,8 +381,8 @@ repository is still fetched once.
 
 ### One source, several versions
 
-A binding can set its own `branch`, `tag` or `rev`. It wins for that binding;
-bindings without one follow the source.
+A binding can set its own `branch`, `tag`, `rev` or `version`. It wins for that
+binding; bindings without one follow the source.
 
 ```toml
 [targets.tools]
@@ -547,6 +562,11 @@ resolves that source fresh and warns about each binding whose commit moved:
 Warnings
   ! dotfiles moved for target nvim: main (ca94c83b) → v2 (7541e58d)
 ```
+
+A `version` range pins the tag it picked. Edit the range and the pin stays while
+the new range allows that tag: `"0.1"` to `">=0.1, <0.3"` moves nothing, `"0.1"`
+to `"0.2"` resolves afresh. `phora update` moves to the newest tag in the range
+and never leaves it.
 
 Editing what a source selects, its `include`, `exclude`, `root`,
 `allow_symlinks` or `preserve_executable`, keeps the locked commit; phora only
@@ -1243,9 +1263,10 @@ never cloned.
 
 Binding refinements apply:
 
-- `branch`, `tag` or `rev` pick the ref: `sources.tropos = { tag = "v2" }`.
-  Bindings on the same ref share one pin, so `~/.claude` and `fas-rules`
-  deploy the same tropos commit, and `phora update tropos` moves both.
+- `branch`, `tag`, `rev` or `version` pick the ref:
+  `sources.tropos = { tag = "v2" }`. Bindings on the same ref share one pin, so
+  `~/.claude` and `fas-rules` deploy the same tropos commit, and
+  `phora update tropos` moves both.
 - `offer` picks the offer.
 - `take` subsets the offer's output, with paths relative to your target, as on
   a flat binding: `take = ["skills/gestalt/**"]`. Each entry reaches the own
@@ -1498,7 +1519,8 @@ source are two commit ids in one mirror, sharing every unchanged object.
 A mirror is either sliced or full:
 
 - A sliced mirror holds depth-1 slices of the revisions its bindings pin
-  (branch, tag, default `HEAD` or commit id), merged into one bare repository.
+  (branch, tag, the tag a version range picks, default `HEAD` or commit id),
+  merged into one bare repository.
   Its fetches carry the `blob:none` filter, so it holds commits and trees but no
   file contents until something reads them. A `phora-sliced` file in the mirror
   marks it.
@@ -1562,6 +1584,10 @@ Blobs arrive in two ways:
 Resolution is a local lookup. A `branch` peels `refs/heads/<name>`, a `tag`
 peels `refs/tags/<name>`, a `rev` is parsed as a 40- or 64-hex object id, and a
 source with no ref takes the mirror's `HEAD`.
+
+A `version` range is resolved during the fetch: phora lists the remote's tags,
+fetches only the one it picks, and records the pick as a symbolic ref under
+`refs/phora/versions/`. A cached read follows that ref.
 
 A history binding over a sliced mirror can't use the cached snapshot. On a lock
 hit, sync refreshes that mirror anyway. Under `--frozen`, which never fetches,
@@ -1689,12 +1715,13 @@ parallel.
 
 - `name`, `git` (the remote or URL), `resolved` (the effective ref, or `url`, or
   `link`), `commit`;
+- `tag`: the tag a `version` range picked, present only for a range;
 - `digest`: the BLAKE3 framed digest of the source's offered bytes at that
   commit;
 - `config_digest`: BLAKE3 over the source's `include`, `exclude` and `root` and
   its `allow_symlinks` and `preserve_executable` settings, as of the `digest`;
-- `ref`: the kind-tagged ref (`branch:x`, `tag:x`, `rev:x`), present only when a
-  binding overrides the source's ref;
+- `ref`: the kind-tagged ref (`branch:x`, `tag:x`, `rev:x`, `version:x`), present
+  only when a binding overrides the source's ref;
 - `instance`: the owning transitive instance, absent for the consumer's own
   sources.
 

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::SourceName;
 use super::fetch::{Session, fetch_blobless, use_configured_username};
+use super::version::{Pick, RangeQuery, VersionRange, VersionTags};
 
 use super::{MIRROR_REFSPECS, MirrorKey, NormalizedUrl, Result, SourceError, WorktreeAdminId};
 
@@ -120,9 +121,90 @@ pub(super) fn open_mirror(source: &SourceName, mirror: &Path) -> Result<Option<g
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum MirrorFetch {
+pub(super) enum FetchScope {
     Full,
     Slice(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MirrorFetch {
+    pub(super) scope: FetchScope,
+    pub(super) ranges: RangeQuery,
+}
+
+pub(super) fn tag_refspec(tag: &str) -> String {
+    format!("+refs/tags/{tag}:refs/tags/{tag}")
+}
+
+pub(super) fn version_tags(listed: &gix::remote::fetch::RefMap) -> VersionTags {
+    VersionTags::among(listed.remote_refs.iter().filter_map(|remote| {
+        let (name, _, _) = remote.unpack();
+        std::str::from_utf8(name.strip_prefix(b"refs/tags/")?).ok()
+    }))
+}
+
+/// The symbolic ref from a range to the tag the last refresh picked for it.
+fn pick_ref(range: &VersionRange) -> String {
+    let key = blake3::hash(range.as_str().as_bytes()).to_hex();
+    format!("refs/phora/versions/{key}")
+}
+
+pub(super) fn record_picks(
+    source: &SourceName,
+    repo: &gix::Repository,
+    picks: &[Pick<'_>],
+) -> Result<()> {
+    use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+    use gix::refs::{FullName, Target};
+
+    if picks.is_empty() {
+        return Ok(());
+    }
+    let named = |name: String| {
+        FullName::try_from(name)
+            .map_err(|e| SourceError::Source(format!("name version ref in {source}: {e}")))
+    };
+    let edits = picks
+        .iter()
+        .map(|pick| {
+            let change = match pick.tag {
+                Some(tag) => Change::Update {
+                    log: LogChange::default(),
+                    expected: PreviousValue::Any,
+                    new: Target::Symbolic(named(format!("refs/tags/{tag}"))?),
+                },
+                None => Change::Delete {
+                    expected: PreviousValue::Any,
+                    log: RefLog::AndReference,
+                },
+            };
+            Ok(RefEdit {
+                change,
+                name: named(pick_ref(pick.range))?,
+                deref: false,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    repo.edit_references(edits)
+        .map_err(|e| SourceError::Source(format!("record version tags in {source}: {e}")))?;
+    Ok(())
+}
+
+pub(super) fn picked_tag(
+    source: &SourceName,
+    repo: &gix::Repository,
+    range: &VersionRange,
+) -> Result<String> {
+    let unpicked = |why: &dyn std::fmt::Display| {
+        SourceError::Source(format!("version {range} in {source}: {why}"))
+    };
+    let pick = repo
+        .find_reference(&pick_ref(range))
+        .map_err(|e| unpicked(&e))?;
+    match pick.target() {
+        gix::refs::TargetRef::Symbolic(tag) => Ok(tag.shorten().to_string()),
+        gix::refs::TargetRef::Object(_) => Err(unpicked(&"its ref names no tag")),
+    }
 }
 
 fn slice_depth() -> gix::remote::fetch::Shallow {
@@ -141,19 +223,24 @@ pub(super) fn fetch_into_mirror(
     repo: &gix::Repository,
     fetch: &MirrorFetch,
 ) -> Result<Option<Session>> {
-    match (fetch, is_sliced(repo)) {
-        (MirrorFetch::Slice(refspecs), true) => {
-            let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
-            fetch_blobless(source, repo, &refspecs, &slice_depth(), "fetch").map(Some)
-        }
-        (MirrorFetch::Full, true) => Err(SourceError::Source(format!(
+    match (&fetch.scope, is_sliced(repo)) {
+        (FetchScope::Slice(refspecs), true) => fetch_blobless(
+            source,
+            repo,
+            refspecs,
+            &fetch.ranges,
+            &slice_depth(),
+            "fetch",
+        )
+        .map(Some),
+        (FetchScope::Full, true) => Err(SourceError::Source(format!(
             "sliced mirror of {source} holds no blobs outside its selections; reclone it whole"
         ))),
-        (_, false) => fetch_full(source, repo).map(|()| None),
+        (_, false) => fetch_full(source, repo, &fetch.ranges).map(|()| None),
     }
 }
 
-fn fetch_full(source: &SourceName, repo: &gix::Repository) -> Result<()> {
+fn fetch_full(source: &SourceName, repo: &gix::Repository, ranges: &RangeQuery) -> Result<()> {
     detach_managed_worktree_heads(source, repo)?;
     let mut remote = repo
         .find_remote("origin")
@@ -196,7 +283,8 @@ fn fetch_full(source: &SourceName, repo: &gix::Repository) -> Result<()> {
             rejected.mode
         )));
     }
-    Ok(())
+    let tags = version_tags(&outcome.ref_map);
+    record_picks(source, repo, &ranges.pick(source, &tags)?)
 }
 
 fn detach_managed_worktree_heads(source: &SourceName, repo: &gix::Repository) -> Result<()> {
@@ -268,10 +356,11 @@ pub(super) fn reclone_mirror(
     fetch: &MirrorFetch,
 ) -> Result<Option<Session>> {
     let staging = MirrorStaging::create(git_dir, url);
-    let (repo, session) = match fetch {
-        MirrorFetch::Full => (clone_full(source, url, &staging.path)?, None),
-        MirrorFetch::Slice(refspecs) => {
-            let (repo, session) = clone_sliced(source, url, &staging.path, refspecs)?;
+    let (repo, session) = match &fetch.scope {
+        FetchScope::Full => (clone_full(source, url, &staging.path, &fetch.ranges)?, None),
+        FetchScope::Slice(refspecs) => {
+            let (repo, session) =
+                clone_sliced(source, url, &staging.path, refspecs, &fetch.ranges)?;
             (repo, Some(session))
         }
     };
@@ -303,8 +392,13 @@ pub(super) fn exchange_paths(_new: &Path, _dst: &Path) -> std::io::Result<bool> 
     Ok(false)
 }
 
-fn clone_full(source: &SourceName, url: &str, path: &Path) -> Result<gix::Repository> {
-    let (repo, _) = gix::prepare_clone_bare(url, path)
+fn clone_full(
+    source: &SourceName,
+    url: &str,
+    path: &Path,
+    ranges: &RangeQuery,
+) -> Result<gix::Repository> {
+    let (repo, outcome) = gix::prepare_clone_bare(url, path)
         .map_err(|e| SourceError::Source(format!("prepare clone {source}: {e}")))?
         .configure_remote(|mut remote| {
             remote.replace_refspecs(
@@ -316,14 +410,17 @@ fn clone_full(source: &SourceName, url: &str, path: &Path) -> Result<gix::Reposi
         .configure_connection(|connection| Ok(use_configured_username(connection)?))
         .fetch_only(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
         .map_err(|e| SourceError::Source(format!("clone bare {source}: {e}")))?;
+    let tags = version_tags(&outcome.ref_map);
+    record_picks(source, &repo, &ranges.pick(source, &tags)?)?;
     Ok(repo)
 }
 
-fn clone_sliced(
+pub(super) fn clone_sliced(
     source: &SourceName,
     url: &str,
     path: &Path,
     refspecs: &[String],
+    ranges: &RangeQuery,
 ) -> Result<(gix::Repository, Session)> {
     let fail = |action: &str, error: &dyn std::fmt::Display| {
         SourceError::Source(format!("{action} for sliced mirror of {source}: {error}"))
@@ -340,8 +437,14 @@ fn clone_sliced(
     std::fs::write(&config_path, config.to_bstring()).map_err(|e| fail("write config", &e))?;
     std::fs::write(repo.path().join(SLICED_MARKER), b"").map_err(|e| fail("mark", &e))?;
     let repo = gix::open(path).map_err(|e| fail("open", &e))?;
-    let refspecs: Vec<&str> = refspecs.iter().map(String::as_str).collect();
-    let session = fetch_blobless(source, &repo, &refspecs, &slice_depth(), "clone bare")?;
+    let session = fetch_blobless(
+        source,
+        &repo,
+        refspecs,
+        ranges,
+        &slice_depth(),
+        "clone bare",
+    )?;
     Ok((repo, session))
 }
 

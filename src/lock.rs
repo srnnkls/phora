@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Host, ParsedSource, Protocol, Refspec, SourceMode};
-use crate::source::NormalizedUrl;
+use crate::source::{NormalizedUrl, VersionRange, tagged_version};
 
 pub const LOCK_SCHEMA_VERSION: u32 = 1;
 
@@ -63,6 +63,82 @@ impl Lock {
             .iter()
             .find(|s| s.name == name && s.r#ref.as_deref() == r#ref)
     }
+
+    /// Files the pins of source `name` under the ranges `declared` now: an edited range takes
+    /// the newest pin it still allows, unless another declared ref holds that pin.
+    pub(crate) fn follow_ranges(&mut self, name: &str, default: &Refspec, declared: &[Refspec]) {
+        let mut held = BTreeSet::new();
+        let mut edited = BTreeMap::new();
+        for wanted in declared {
+            let key = ref_discriminator(wanted, default);
+            let pinned = self
+                .find_entry(name, key.as_deref())
+                .is_some_and(|entry| entry.pins_ref(wanted));
+            if pinned {
+                held.insert(key);
+                continue;
+            }
+            match wanted {
+                Refspec::Version(range) => {
+                    edited.insert(key, range);
+                }
+                Refspec::Branch(_)
+                | Refspec::Tag(_)
+                | Refspec::Rev(_)
+                | Refspec::Default
+                | Refspec::None => {}
+            }
+        }
+        let mut followed = self.reassigned_pins(name, &held, edited);
+
+        let replaced: BTreeSet<_> = followed.values().cloned().collect();
+        let mut position = 0;
+        self.sources.retain_mut(|entry| {
+            let key = followed.remove(&position);
+            position += 1;
+            match key {
+                Some(key) => {
+                    entry.r#ref = key;
+                    true
+                }
+                None => entry.name != name || !replaced.contains(&entry.r#ref),
+            }
+        });
+    }
+
+    fn reassigned_pins(
+        &self,
+        name: &str,
+        held: &BTreeSet<Option<String>>,
+        edited: BTreeMap<Option<String>, &VersionRange>,
+    ) -> BTreeMap<usize, Option<String>> {
+        let mut ranges: Vec<_> = edited
+            .into_iter()
+            .map(|(key, range)| {
+                let allowed: Vec<(usize, &str)> = self
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.name == name && !held.contains(&entry.r#ref))
+                    .filter_map(|(at, entry)| Some((at, entry.tag.as_deref()?)))
+                    .filter(|(_, tag)| range.allows(tag))
+                    .collect();
+                (key, allowed)
+            })
+            .collect();
+        ranges.sort_by_key(|(_, allowed)| allowed.len());
+        let mut taken = BTreeMap::new();
+        for (key, allowed) in ranges {
+            let newest = allowed
+                .into_iter()
+                .filter(|(at, _)| !taken.contains_key(at))
+                .max_by_key(|(_, tag)| tagged_version(tag));
+            if let Some((at, _)) = newest {
+                taken.insert(at, key);
+            }
+        }
+        taken
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +161,31 @@ pub struct LockedSource {
     /// Build key of a `build` source: its command plus the materialized inputs it ran over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
+    /// The tag a version range picked; `None` for every other ref.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl LockedSource {
+    /// Whether this entry pins `declared`: a range by the tag it picked, any other ref by its
+    /// spelling.
+    #[must_use]
+    pub fn pins_ref(&self, declared: &Refspec) -> bool {
+        match declared {
+            Refspec::Version(range) => self.tag.as_deref().is_some_and(|tag| range.allows(tag)),
+            Refspec::Branch(_)
+            | Refspec::Tag(_)
+            | Refspec::Rev(_)
+            | Refspec::Default
+            | Refspec::None => self.tag.is_none() && self.resolved == declared.to_string(),
+        }
+    }
+
+    /// The ref a report shows for this pin.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.tag.as_deref().unwrap_or(&self.resolved)
+    }
 }
 
 /// The `resolved` value of a build source's entry.
@@ -100,6 +201,7 @@ pub fn encode_ref(r: &Refspec) -> String {
         Refspec::Branch(s) => format!("branch:{s}"),
         Refspec::Tag(s) => format!("tag:{s}"),
         Refspec::Rev(s) => format!("rev:{s}"),
+        Refspec::Version(range) => format!("version:{range}"),
         Refspec::Default => "default".to_owned(),
         Refspec::None => "url".to_owned(),
     }
@@ -175,7 +277,7 @@ pub fn entry_matches(
     };
     // Protocol-independent: https/ssh/literal forms of one repo share an identity.
     NormalizedUrl::parse(&resolved) == NormalizedUrl::parse(&locked.git)
-        && effective_ref.to_string() == locked.resolved
+        && locked.pins_ref(effective_ref)
 }
 
 /// Whether an entry of `name` belongs in the local lock: a root source the local config
@@ -264,6 +366,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         }
     }
 
@@ -424,6 +527,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -446,6 +550,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -468,6 +573,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -494,6 +600,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert_ne!(
@@ -522,6 +629,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -545,6 +653,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -577,6 +686,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert_ne!(
@@ -610,6 +720,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -632,6 +743,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -659,6 +771,7 @@ mod tests {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -720,6 +833,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert_ne!(
@@ -760,6 +874,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -783,6 +898,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -805,6 +921,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert_ne!(
@@ -832,6 +949,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -856,6 +974,7 @@ config_digest = \"PLACEHOLDER\"
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         };
 
         assert!(
@@ -899,6 +1018,7 @@ config_digest = \"PLACEHOLDER\"
                     r#ref: Some("tag:v0.55.0".to_owned()),
                     instance: None,
                     build: None,
+                    tag: None,
                 },
                 LockedSource {
                     name: "fzf".to_owned(),
@@ -910,6 +1030,7 @@ config_digest = \"PLACEHOLDER\"
                     r#ref: Some("tag:v0.56.0".to_owned()),
                     instance: None,
                     build: None,
+                    tag: None,
                 },
             ],
             trusted_hooks: Vec::new(),
@@ -928,6 +1049,7 @@ config_digest = \"PLACEHOLDER\"
                 r#ref: Some("tag:v0.56.0".to_owned()),
                 instance: None,
                 build: None,
+                tag: None,
             }],
             trusted_hooks: Vec::new(),
             candidate_hooks: Vec::new(),
@@ -1579,6 +1701,161 @@ config_digest = \"blake3:cfg\"
         assert!(
             local.sources.iter().all(|s| s.instance.is_none()),
             "no instance-tagged transitive node may leak into the local override lock"
+        );
+    }
+
+    // Version ranges
+
+    fn ranged(range: &str) -> Refspec {
+        Refspec::Version(range.parse().expect("valid range"))
+    }
+
+    fn pinned(r#ref: Option<&str>, range: &str, tag: &str) -> LockedSource {
+        LockedSource {
+            commit: format!("commit of {tag}"),
+            r#ref: r#ref.map(str::to_owned),
+            tag: Some(tag.to_owned()),
+            ..locked("s", "https://example.com/s.git", range)
+        }
+    }
+
+    fn lock_of(sources: Vec<LockedSource>) -> Lock {
+        Lock {
+            version: LOCK_SCHEMA_VERSION,
+            sources,
+            trusted_hooks: Vec::new(),
+            candidate_hooks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_locked_range_round_trips_with_its_tag() {
+        let lock = lock_of(vec![
+            pinned(None, "0.1", "v0.1.2"),
+            locked("t", "https://example.com/t.git", "main"),
+        ]);
+        let text = toml::to_string(&lock).expect("serializes");
+        assert!(text.contains("resolved = \"0.1\""), "{text}");
+        assert_eq!(text.matches("tag = ").count(), 1, "{text}");
+
+        let read: Lock = toml::from_str(&text).expect("parses");
+        assert_eq!(read.sources[0].tag.as_deref(), Some("v0.1.2"));
+        assert_eq!(read.sources[1].tag, None);
+    }
+
+    #[test]
+    fn a_range_pins_by_its_locked_tag_and_other_refs_by_their_spelling() {
+        let range = pinned(None, "0.1", "v0.1.2");
+        assert!(range.pins_ref(&ranged("0.1")));
+        assert!(range.pins_ref(&ranged(">=0.1, <0.3")));
+        assert!(!range.pins_ref(&ranged("0.2")));
+        assert!(!range.pins_ref(&Refspec::Tag("0.1".to_owned())));
+
+        let tag = locked("s", "https://example.com/s.git", "v0.1.2");
+        assert!(tag.pins_ref(&Refspec::Tag("v0.1.2".to_owned())));
+        assert!(!tag.pins_ref(&ranged("0.1")));
+    }
+
+    fn followed(
+        entries: Vec<LockedSource>,
+        default: &str,
+        declared: &[&str],
+    ) -> Vec<(String, String)> {
+        let default = ranged(default);
+        let declared: Vec<_> = declared.iter().map(|range| ranged(range)).collect();
+        let mut lock = lock_of(entries);
+        lock.follow_ranges("s", &default, &declared);
+        declared
+            .iter()
+            .filter_map(|range| {
+                let key = ref_discriminator(range, &default);
+                let entry = lock
+                    .find_entry("s", key.as_deref())
+                    .filter(|entry| entry.pins_ref(range))?;
+                Some((range.to_string(), entry.tag.clone()?))
+            })
+            .collect()
+    }
+
+    fn pair(range: &str, tag: &str) -> (String, String) {
+        (range.to_owned(), tag.to_owned())
+    }
+
+    #[test]
+    fn an_edited_binding_range_takes_over_its_pin() {
+        let entries = || vec![pinned(Some("version:0.1"), "0.1", "v0.1.5")];
+        assert_eq!(
+            followed(entries(), "9", &[">=0.1"]),
+            [pair(">=0.1", "v0.1.5")]
+        );
+        assert_eq!(followed(entries(), "9", &["0.2"]), []);
+        assert_eq!(
+            followed(entries(), "9", &["0.1", ">=0.1"]),
+            [pair("0.1", "v0.1.5")]
+        );
+    }
+
+    #[test]
+    fn edited_ranges_share_out_the_pins_they_allow() {
+        let entries = || {
+            vec![
+                pinned(Some("version:0.1"), "0.1", "v0.1.5"),
+                pinned(Some("version:0.2"), "0.2", "v0.2.3"),
+            ]
+        };
+        assert_eq!(
+            followed(entries(), "9", &["0.2", ">=0.1"]),
+            [pair("0.2", "v0.2.3"), pair(">=0.1", "v0.1.5")]
+        );
+        assert_eq!(
+            followed(entries(), "9", &[">=0.1", "^0.2"]),
+            [pair(">=0.1", "v0.1.5"), pair("^0.2", "v0.2.3")]
+        );
+        assert_eq!(
+            followed(entries(), "9", &[">=0.1"]),
+            [pair(">=0.1", "v0.2.3")]
+        );
+    }
+
+    #[test]
+    fn an_edited_default_leaves_its_pin_to_the_binding_that_still_names_it() {
+        assert_eq!(
+            followed(vec![pinned(None, "0.1", "v0.1.5")], "0.2", &["0.2", "0.1"]),
+            [pair("0.1", "v0.1.5")]
+        );
+        assert_eq!(
+            followed(
+                vec![
+                    pinned(None, "0.1", "v0.1.5"),
+                    pinned(Some("version:0.2"), "0.2", "v0.2.3"),
+                ],
+                "0.2",
+                &["0.2", "0.1"]
+            ),
+            [pair("0.2", "v0.2.3"), pair("0.1", "v0.1.5")]
+        );
+    }
+
+    #[test]
+    fn following_ranges_leaves_other_sources_and_refs_alone() {
+        let other = LockedSource {
+            name: "t".to_owned(),
+            ..pinned(Some("version:0.1"), "0.1", "v0.1.5")
+        };
+        let branch = LockedSource {
+            r#ref: Some("branch:main".to_owned()),
+            ..locked("s", "https://example.com/s.git", "main")
+        };
+        let mut lock = lock_of(vec![other, branch]);
+        lock.follow_ranges("s", &Refspec::Default, &[ranged(">=0.1")]);
+        let refs: Vec<_> = lock
+            .sources
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.r#ref.as_deref()))
+            .collect();
+        assert_eq!(
+            refs,
+            [("t", Some("version:0.1")), ("s", Some("branch:main"))]
         );
     }
 }
