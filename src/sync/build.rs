@@ -21,7 +21,7 @@ use super::request::{ConflictPolicy, HookPolicy, PrunePolicy, SyncEvents, SyncOp
 use super::resolve::{RoutedSources, selected_source_digest};
 use super::state::FileStateStore;
 use super::{
-    RunOptions, SyncRunInput, SyncStatus, SyncWarning, SyncWorkspace, effective_lock, hooks,
+    RunOptions, SyncRunInput, SyncStatus, SyncWarning, SyncWorkspace, hooks, merged_lock, pins,
     resolved_remotes, sync_workspace, tool, transitive,
 };
 
@@ -178,6 +178,7 @@ pub(super) fn run(
                     Scope::Composed { instances, .. } => instances.get(name).cloned(),
                 },
                 build: Some(key),
+                tag: None,
             },
             resolved,
         });
@@ -191,7 +192,7 @@ fn previous_output(
     backend: &dyn SourceStore,
     name: &str,
 ) -> Option<(LockedSource, ResolvedSource)> {
-    let locked = effective_lock(input).and_then(|lock| {
+    let locked = merged_lock(input).and_then(|lock| {
         lock.find_entry(name, None)
             .filter(|l| l.resolved == BUILD_RESOLVED)
             .cloned()
@@ -231,6 +232,10 @@ fn materialize(
     scratch: &Scratch,
 ) -> Result<Vec<LockedSource>> {
     let inputs = scratch.inputs();
+    let mut lock = merged_lock(input);
+    if let Some(lock) = &mut lock {
+        pins::follow_ranges(lock, parsed, config.targets.values(), &[]);
+    }
     let mut config = config.clone();
     config.hooks = None;
     let anchors: Vec<(String, PathBuf, &String)> = match &spec.inputs {
@@ -261,21 +266,21 @@ fn materialize(
         .map(|(source, parsed)| (source.clone(), parsed.clone()))
         .collect();
     let mut remotes = resolved_remotes(&config, &parsed)?;
-    let lock = effective_lock(input);
-    let mut graph = transitive::resolve_transitive_graph(
+    let graph = transitive::resolve_transitive_graph(
         &config,
         &parsed,
         backend,
         input.source_policy(),
         lock.as_ref(),
     )?;
-    let import_refs = std::mem::take(&mut graph.import_refs);
-    let instances = graph.inject(&mut config, &mut parsed, &mut remotes);
+    let import_refs = graph.import_refs.clone();
+    let instances = graph.inject(&mut config, &mut parsed, &mut remotes, lock.as_mut());
     let workspace = SyncWorkspace {
         config,
         parsed,
         remotes,
         instances,
+        lock,
         import_refs,
         hook_candidates: Vec::new(),
         builds: Builds::default(),

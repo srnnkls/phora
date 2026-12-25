@@ -39,8 +39,9 @@ phora sync [--prune] [--force] [--locked | --frozen] [--no-hooks] [--no-transiti
 ```
 
 Sync never moves an existing pin. It resolves only what the lock does not pin: a new source, or
-one whose remote, URL, `branch`, `tag` or `rev` changed, or a binding that names a new ref. Each
-such move is reported per binding as the warning
+one whose remote, URL, `branch`, `tag` or `rev` changed, or a binding that names a new ref. An
+edited [`version` range](#version-ranges) keeps the pin while it allows the locked tag. Each such
+move is reported per binding as the warning
 `<source> moved for target <target>: <old> → <new>`. Every other source deploys at its locked
 commit. Editing `include`, `exclude`, `root`, `allow_symlinks` or
 `preserve_executable` keeps the locked commit and only re-digests it. A build source is keyed by
@@ -147,8 +148,8 @@ record.
 
 ### phora update
 
-Move pins to the newest commit of each ref, then sync. `update` is the only command that advances
-an existing pin.
+Move pins to the newest commit of each ref, and to the newest tag in each `version` range, then
+sync. `update` is the only command that advances an existing pin.
 
 ```
 phora update [SOURCE] [--prune]
@@ -341,8 +342,9 @@ See also: [phora explain](#phora-explain), [sources](#sources).
 Add a source from a URL or path, and bind it to targets.
 
 ```
-phora add <URL> [--to <TARGET>]... [--name <NAME>] [--branch <BRANCH> | --tag <TAG>]
-          [--root <PATH>] [--include <GLOB>]... [--exclude <GLOB>]... [--as <IDENTITY>]
+phora add <URL> [--to <TARGET>]... [--name <NAME>]
+          [--branch <BRANCH> | --tag <TAG> | --version <RANGE>] [--root <PATH>]
+          [--include <GLOB>]... [--exclude <GLOB>]... [--as <IDENTITY>]
           [--history] [-y] [--local | --symlink]
 ```
 
@@ -352,6 +354,7 @@ phora add <URL> [--to <TARGET>]... [--name <NAME>] [--branch <BRANCH> | --tag <T
 | `--name <NAME>` | source name; defaults to one derived from the URL |
 | `--branch <BRANCH>` | pin to a branch |
 | `--tag <TAG>` | pin to a tag |
+| `--version <RANGE>` | follow the newest version tag in a [range](#version-ranges) |
 | `--root <PATH>` | set the source's `root` |
 | `--include <GLOB>` | add to the source's `include`; repeatable |
 | `--exclude <GLOB>` | add to the source's `exclude`; repeatable |
@@ -428,8 +431,9 @@ See also: [phora unbind](#phora-unbind).
 Add, remove, list or show sources.
 
 ```
-phora source add <URL> [--name <NAME>] [--branch <BRANCH> | --tag <TAG>] [--root <PATH>]
-                 [--include <GLOB>]... [--exclude <GLOB>]... [--local | --symlink]
+phora source add <URL> [--name <NAME>] [--branch <BRANCH> | --tag <TAG> | --version <RANGE>]
+                 [--root <PATH>] [--include <GLOB>]... [--exclude <GLOB>]...
+                 [--local | --symlink]
 phora source rm <NAME>
 phora source list
 phora source show <NAME>
@@ -480,8 +484,8 @@ Bind sources to one or more targets.
 
 ```
 phora bind <SOURCE>... --to <TARGET> [--to <TARGET>]... [--as <IDENTITY>] [--take <ENTRY>]...
-           [--branch <BRANCH> | --tag <TAG> | --rev <SHA>] [--offer <OFFER>] [--root <PATH>]
-           [--history] [--local]
+           [--branch <BRANCH> | --tag <TAG> | --rev <SHA> | --version <RANGE>]
+           [--offer <OFFER>] [--root <PATH>] [--history] [--local]
 ```
 
 A plain bind appends the source name to a flat `sources` list, or writes `name = {}` into a keyed
@@ -495,6 +499,7 @@ table. Any refinement writes a keyed entry.
 | `--branch <BRANCH>` | pin this binding to a branch |
 | `--tag <TAG>` | pin this binding to a tag |
 | `--rev <SHA>` | pin this binding to a full commit id |
+| `--version <RANGE>` | follow the newest version tag in a [range](#version-ranges) for this binding |
 | `--offer <OFFER>` | the offer of a transitive source to bind; `default` when omitted |
 | `--root <PATH>` | set `root` on each named source in the edited file |
 | `--history` | set `history = true`; conflicts with `--root` and `--take` |
@@ -801,6 +806,7 @@ git remote (`git`), download (`url`), or generated (`build`).
 | `branch` | string | the remote's default branch | follow a branch |
 | `tag` | string | | pin a tag |
 | `rev` | string | | pin a full 40- or 64-hex commit id |
+| `version` | string | | follow the newest version tag in a range; see [version ranges](#version-ranges) |
 | `root` | path | source root | serve the offer from this subdirectory |
 | `include` | array of globs | everything except `.git/` | paths to offer, gitignore syntax |
 | `exclude` | array of globs | `[]` | paths to withhold; wins over `include`; no `!` patterns |
@@ -809,11 +815,11 @@ git remote (`git`), download (`url`), or generated (`build`).
 | `deploy` | `"copy"` \| `"link"` | `"copy"` | copy content, or symlink into the local working tree |
 | `transitive` | bool | `false` | read the source's own `phora.toml` and compose an offer; see [offers](#offers) |
 
-Set at most one of `branch`, `tag` and `rev`. A `url` source rejects `branch`, `tag`, `rev` and
+Set at most one of `branch`, `tag`, `rev` and `version`. A `url` source rejects all four and
 `root`; tar, tar.gz, tgz and zip archives are unpacked and a single top-level directory is
 stripped. Any other file deploys under the URL's basename.
 
-A `build` source rejects `branch`, `tag`, `rev`, `digest`, `protocol`, `allow_symlinks`,
+A `build` source rejects `branch`, `tag`, `rev`, `version`, `digest`, `protocol`, `allow_symlinks`,
 `transitive = true` and `deploy = "link"`.
 
 `deploy = "link"` needs a local `path` and works in either config file. Phora warns when
@@ -826,6 +832,46 @@ repo = "me/dotfiles"
 branch = "main"
 root = "modules"
 exclude = ["**/*.bak"]
+```
+
+#### Version ranges
+
+`version` picks the newest tag a range allows and locks its commit. Ranges are written and matched
+as in Cargo, so a bare version is a caret range:
+
+| Range | Allows |
+| --- | --- |
+| `"0.1"`, `"^0.1"` | `>=0.1.0, <0.2.0` |
+| `"1.2"` | `>=1.2.0, <2.0.0` |
+| `"0.0.3"` | `0.0.3` alone |
+| `"~1.2.3"` | `>=1.2.3, <1.3.0` |
+| `"=0.1"` | every `0.1.x` |
+| `">=0.1, <0.3"` | both comparators; the comma is required |
+| `"*"` | every release |
+
+npm, Composer and Terraform read a bare version more narrowly. `version` on a Cargo git dependency
+only checks the manifest at the commit another key picks; here it picks the tag.
+
+- A tag counts when all of it is a version, as `X.Y.Z` or `vX.Y.Z`. `v1`, `v1.2` and `tool-v1.2.3`
+  are ignored. An annotated tag stands for the commit it points at.
+- The newest tag is the one with the highest version, whatever its date.
+- A prerelease matches only when the range names one of the same version: `"0.2.0-rc.1"` allows
+  `v0.2.0-rc.2` and `v0.2.0`, not `v0.2.1-rc.1`.
+- A range no tag matches is an error naming the newest version tag.
+
+The lock records the range as `resolved`, the picked `tag` and its `commit`. `sync` keeps that
+commit when a newer tag appears and when the tag is moved or deleted. `phora update` picks again
+within the range; when the locked tag is gone, that can be a lower version.
+
+Editing a range keeps the pin while the new range allows the locked tag, also under `--locked` and
+`--frozen`. A range that excludes the tag resolves afresh, as does a change between `version` and
+another ref. Bindings follow the same rule, and an edited binding range takes over only a pin that
+no other ref of the source still uses.
+
+```toml
+[sources.loqui]
+repo = "srnnkls/loqui"
+version = "0.1"
 ```
 
 #### Build sources
@@ -959,6 +1005,7 @@ order.
 | `branch` | string | the source's ref | follow a branch for this binding |
 | `tag` | string | the source's ref | pin a tag for this binding |
 | `rev` | string | the source's ref | pin a full commit id for this binding |
+| `version` | string | the source's ref | follow the newest version tag in a [range](#version-ranges) for this binding |
 | `offer` | string | `"default"` | which offer of a transitive source to compose; see [offers](#offers) |
 
 Each distinct binding ref gets its own lock entry. `root`, `include`, `exclude` and `map` are
@@ -971,9 +1018,9 @@ replace a directory symlink are written to a real directory in its place, never 
 
 Restrictions:
 
-- A `url` source binding rejects `branch`, `tag`, `rev` and `template`. Its `take` subsets an
+- A `url` source binding rejects `branch`, `tag`, `rev`, `version` and `template`. Its `take` subsets an
   archive's files or renames a single download: `paper = { take = [{ "2402.01030v4.pdf" = "code-act.pdf" }] }`.
-- A `link` source binding rejects `branch`, `tag` and `rev`.
+- A `link` source binding rejects `branch`, `tag`, `rev` and `version`.
 - A transitive source binding rejects `template` and `history`; `offer` is rejected on any other.
 - A `self` binding takes only `offer`, `take` and `collapse`.
 - `history = true` rejects `take`, `template` and `collapse`, and its source may not be `url`,

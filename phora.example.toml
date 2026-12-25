@@ -130,7 +130,7 @@ layout = "by-source"
 
 [targets.tools.sources]
 stable = { source = "fzf", tag = "v0.55.0" }  # two identities, two refs, two lock entries
-canary = { source = "fzf", tag = "v0.56.0" }
+canary = { source = "fzf", version = "0.56" }  # the newest v0.56.x tag; `phora update` moves it
 
 [targets.references]
 path = "~/src/references"

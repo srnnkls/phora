@@ -8,6 +8,7 @@ use std::time::Duration;
 use super::{format_elapsed, format_sync_warning, plural};
 
 use crate::config::{BuildInputs, Config, ParsedSource, Remote};
+use crate::source::VersionRange;
 use crate::sync::progress::{CommandRun, CommandSubject, Phase, Severity};
 use crate::sync::{
     AppliedChange, HookScope, RemovalReason, SkippedChange, SyncSummary, SyncWarning,
@@ -160,9 +161,10 @@ fn describe_source(source: &ParsedSource) -> String {
     };
     if let Some(reference) = source
         .tag
-        .as_ref()
-        .or(source.rev.as_ref())
-        .or(source.branch.as_ref())
+        .as_deref()
+        .or(source.rev.as_deref())
+        .or(source.version.as_ref().map(VersionRange::as_str))
+        .or(source.branch.as_deref())
     {
         let _ = write!(text, " @ {reference}");
     }

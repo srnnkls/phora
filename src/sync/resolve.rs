@@ -8,6 +8,7 @@ use crate::lock::{
     LINK_DIGEST, Lock, LockedSource, encode_ref, entry_matches, is_local_entry, ref_discriminator,
 };
 use crate::projection::offer::OfferSelection;
+use crate::source::transitive::ManifestPin;
 use crate::source::{
     Commit, MirrorKey, NormalizedUrl, RefreshPlan, ResolvePolicy, ResolveRequest, ResolvedRevision,
     ResolvedSource, RevisionSpec, SnapshotId, SourceDirectoryEntry, SourceEntry, SourceError,
@@ -32,7 +33,7 @@ pub type ResolvedSourceMap = BTreeMap<(String, String), ResolvedSource>;
 pub(super) struct ImportResolution {
     pub source: String,
     pub refspec: Refspec,
-    pub commit: Option<String>,
+    pub pin: Option<ManifestPin>,
 }
 
 /// A distinct resolution unit: one (source, effective ref) pair to resolve and lock.
@@ -40,7 +41,7 @@ struct Unit {
     name: String,
     encoded_ref: String,
     effective_ref: Refspec,
-    manifest_commit: Option<String>,
+    manifest: Option<ManifestPin>,
     history: bool,
 }
 
@@ -52,7 +53,7 @@ fn resolution_units(
     let mut by_key: BTreeMap<(String, String), Unit> = BTreeMap::new();
     let mut bound = BTreeSet::new();
     let mut add =
-        |name: &str, effective_ref: Refspec, manifest_commit: Option<String>, history: bool| {
+        |name: &str, effective_ref: Refspec, manifest: Option<ManifestPin>, history: bool| {
             let encoded_ref = encode_ref(&effective_ref);
             let earlier_history = by_key
                 .get(&(name.to_owned(), encoded_ref.clone()))
@@ -63,7 +64,7 @@ fn resolution_units(
                     name: name.to_owned(),
                     encoded_ref,
                     effective_ref,
-                    manifest_commit,
+                    manifest,
                     history: history || earlier_history,
                 },
             );
@@ -79,7 +80,7 @@ fn resolution_units(
         add(
             &import.source,
             import.refspec.clone(),
-            import.commit.clone(),
+            import.pin.clone(),
             false,
         );
     }
@@ -114,8 +115,8 @@ fn refresh_plan(
     }
     let mut revisions = Vec::new();
     for unit in units {
-        let revision = match &unit.manifest_commit {
-            Some(commit) => RevisionSpec::Commit(commit.parse::<Commit>()?),
+        let revision = match &unit.manifest {
+            Some(pin) => RevisionSpec::Commit(pin.commit.parse::<Commit>()?),
             None => revision_spec(&unit.effective_ref)?,
         };
         if !revisions.contains(&revision) {
@@ -140,6 +141,14 @@ struct Resolved {
     commit: String,
     locked: Option<LockedSource>,
     source: ResolvedSource,
+}
+
+/// What this run did to one mirror. Refreshing a commit the mirror already holds fetches
+/// nothing, so it leaves the refs as an earlier run saw them.
+#[derive(Default)]
+struct MirrorRun {
+    refreshed: bool,
+    refs_current: bool,
 }
 
 /// Units sharing a mirror resolve serially; distinct mirrors resolve in parallel.
@@ -168,6 +177,7 @@ fn revision_spec(refspec: &Refspec) -> Result<RevisionSpec> {
     Ok(match refspec {
         Refspec::Branch(branch) => RevisionSpec::Branch(branch.clone()),
         Refspec::Tag(tag) => RevisionSpec::Tag(tag.clone()),
+        Refspec::Version(range) => RevisionSpec::Version(range.clone()),
         Refspec::Rev(commit) => RevisionSpec::Commit(commit.parse::<Commit>()?),
         Refspec::Default => RevisionSpec::Default,
         Refspec::None => RevisionSpec::None,
@@ -237,6 +247,7 @@ fn link_entry(
         r#ref: None,
         instance: instances.get(&unit.name).cloned(),
         build: None,
+        tag: None,
     }
 }
 
@@ -255,7 +266,7 @@ fn resolve_unit(
     store: &dyn SourceStore,
     policy: SourcePolicy,
     unit: &Unit,
-    mirror_refreshed: &mut bool,
+    mirror: &mut MirrorRun,
 ) -> Result<Option<Resolved>> {
     let Some(source) = parsed.get(&unit.name) else {
         return Ok(None);
@@ -273,17 +284,10 @@ fn resolve_unit(
     }
 
     let request = resolve_request(source, unit, git, lock_entry)?;
-    let source_resolution = if unit.manifest_commit.is_some() {
+    let source_resolution = if unit.manifest.is_some() {
         store.resolve(&request, ResolvePolicy::CachedOnly)?
     } else {
-        resolve_source(
-            store,
-            &request,
-            source,
-            lock_entry,
-            policy,
-            mirror_refreshed,
-        )?
+        resolve_source(store, &request, source, lock_entry, policy, mirror)?
     };
 
     if source.deploy_mode() == DeployMode::Link {
@@ -293,7 +297,7 @@ fn resolve_unit(
         let commit = match &source_resolution.revision {
             ResolvedRevision::WorktreeHead(Some(head)) => head.to_string(),
             ResolvedRevision::WorktreeHead(None) => "link".to_owned(),
-            ResolvedRevision::Commit(_) => {
+            ResolvedRevision::Commit(_) | ResolvedRevision::Version { .. } => {
                 return Err(crate::error::Error::Source(format!(
                     "link source {} resolved to a git snapshot",
                     unit.name
@@ -316,8 +320,13 @@ fn resolve_unit(
     }
 
     let discriminator = ref_discriminator(&unit.effective_ref, &source.refspec());
-    let commit = match &source_resolution.revision {
-        ResolvedRevision::Commit(commit) => commit.to_string(),
+    let (commit, tag) = match &source_resolution.revision {
+        ResolvedRevision::Version { tag, commit } => (commit.to_string(), Some(tag.clone())),
+        ResolvedRevision::Commit(commit) => {
+            let picked = unit.manifest.as_ref().and_then(|pin| pin.tag.clone());
+            let held = lock_entry.and_then(|locked| locked.tag.clone());
+            (commit.to_string(), picked.or(held))
+        }
         ResolvedRevision::WorktreeHead(_) => {
             return Err(crate::error::Error::Source(format!(
                 "copy source {} resolved to a worktree snapshot",
@@ -355,6 +364,7 @@ fn resolve_unit(
             r#ref: discriminator,
             instance: instances.get(&unit.name).cloned(),
             build: None,
+            tag,
         }),
         source: source_resolution,
     }))
@@ -366,8 +376,8 @@ fn resolve_request(
     git: &str,
     lock_entry: Option<&LockedSource>,
 ) -> Result<ResolveRequest> {
-    let revision = if let Some(commit) = &unit.manifest_commit {
-        RevisionSpec::Commit(commit.parse::<Commit>()?)
+    let revision = if let Some(pin) = &unit.manifest {
+        RevisionSpec::Commit(pin.commit.parse::<Commit>()?)
     } else {
         match lock_entry {
             Some(locked) => RevisionSpec::Commit(locked.commit.parse::<Commit>()?),
@@ -400,7 +410,7 @@ fn resolve_source(
     source: &ParsedSource,
     lock_entry: Option<&LockedSource>,
     policy: SourcePolicy,
-    mirror_refreshed: &mut bool,
+    mirror: &mut MirrorRun,
 ) -> Result<ResolvedSource> {
     if source.deploy_mode() == DeployMode::Link {
         return store
@@ -413,7 +423,7 @@ fn resolve_source(
             Err(error) if policy.offline() => return Err(error.into()),
             Err(_) => store.resolve(request, ResolvePolicy::Refresh)?,
         }
-    } else if source.mode() == SourceMode::Url || !*mirror_refreshed {
+    } else if source.mode() == SourceMode::Url || !mirror.refs_current {
         store.resolve(request, ResolvePolicy::Refresh)?
     } else {
         match store.resolve(request, ResolvePolicy::CachedOnly) {
@@ -421,7 +431,15 @@ fn resolve_source(
             Err(_) => store.resolve(request, ResolvePolicy::Refresh)?,
         }
     };
-    *mirror_refreshed = true;
+    mirror.refreshed = true;
+    mirror.refs_current |= match request.revision {
+        RevisionSpec::Commit(_) => false,
+        RevisionSpec::Branch(_)
+        | RevisionSpec::Tag(_)
+        | RevisionSpec::Version(_)
+        | RevisionSpec::Default
+        | RevisionSpec::None => true,
+    };
     Ok(resolved)
 }
 
@@ -614,7 +632,7 @@ pub(super) fn resolve_sources(
                 if let Some(plan) = refresh_plan(parsed, remotes, &units)? {
                     store.plan_refresh(&plan);
                 }
-                let mut mirror_refreshed = false;
+                let mut run = MirrorRun::default();
                 let resolved = units
                     .into_iter()
                     .map(|unit| {
@@ -628,11 +646,11 @@ pub(super) fn resolve_sources(
                             store,
                             policy,
                             unit,
-                            &mut mirror_refreshed,
+                            &mut run,
                         )
                     })
                     .collect::<Result<Vec<_>>>();
-                sink.fetch_finished(&fetch, fetch_outcome(&resolved, mirror_refreshed));
+                sink.fetch_finished(&fetch, fetch_outcome(&resolved, run.refreshed));
                 resolved
             })
             .collect::<Result<Vec<_>>>()?

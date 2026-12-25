@@ -8,6 +8,13 @@ use super::{
     SourceLocation, SourceName, SourcePath, SourceStore, is_local_path,
 };
 
+/// The commit a manifest was read at, and the tag when this read picked it by version range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManifestPin {
+    pub(crate) commit: String,
+    pub(crate) tag: Option<String>,
+}
+
 /// Acquires and decodes a dependency's `phora.toml` at either its pinned commit
 /// or a freshly resolved commit. Pinned reads prefer the cache; `Refresh` permits
 /// fetching a missing mirror without changing the selected commit.
@@ -18,7 +25,7 @@ pub(crate) fn acquire_dependency_manifest(
     remote: &str,
     pinned_commit: Option<&str>,
     policy: ResolvePolicy,
-) -> Result<(String, TransitiveManifest)> {
+) -> Result<(ManifestPin, TransitiveManifest)> {
     let revision = if let Some(commit) = pinned_commit {
         RevisionSpec::Commit(parse_commit(commit)?)
     } else {
@@ -50,8 +57,15 @@ pub(crate) fn acquire_dependency_manifest(
     } else {
         store.resolve(&request, policy)?
     };
-    let commit = match &resolved.revision {
-        ResolvedRevision::Commit(commit) => commit.to_string(),
+    let pin = match &resolved.revision {
+        ResolvedRevision::Commit(commit) => ManifestPin {
+            commit: commit.to_string(),
+            tag: None,
+        },
+        ResolvedRevision::Version { tag, commit } => ManifestPin {
+            commit: commit.to_string(),
+            tag: Some(tag.clone()),
+        },
         ResolvedRevision::WorktreeHead(_) => {
             return Err(SourceError::Source(format!(
                 "transitive source {source_name} resolved to a worktree"
@@ -69,7 +83,7 @@ pub(crate) fn acquire_dependency_manifest(
             },
             other => other,
         })?;
-    Ok((commit, decode_manifest(remote, bytes)?))
+    Ok((pin, decode_manifest(remote, bytes)?))
 }
 
 /// Reads a linked package's `phora.toml` from its working tree, uncommitted edits included.
@@ -92,6 +106,7 @@ fn revision_spec(refspec: &Refspec) -> Result<RevisionSpec> {
     Ok(match refspec {
         Refspec::Branch(branch) => RevisionSpec::Branch(branch.clone()),
         Refspec::Tag(tag) => RevisionSpec::Tag(tag.clone()),
+        Refspec::Version(range) => RevisionSpec::Version(range.clone()),
         Refspec::Rev(commit) => RevisionSpec::Commit(parse_commit(commit)?),
         Refspec::Default => RevisionSpec::Default,
         Refspec::None => RevisionSpec::None,
@@ -301,7 +316,7 @@ mod tests {
 
     fn pinned_manifest(
         read: ManifestRead,
-    ) -> std::result::Result<(String, TransitiveManifest), impl StdError> {
+    ) -> std::result::Result<(ManifestPin, TransitiveManifest), impl StdError> {
         let backend = ManifestBackend {
             read,
             fail_fetch: false,

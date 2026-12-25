@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::config::{Host, builtin_forges};
 use crate::error::{Error, Result};
-use crate::source::{Protocol, is_local_path};
+use crate::source::{Protocol, VersionRange, is_local_path};
 
 use super::config_edit::BindRefinement;
 use super::{config_edit, load_config, read_config_text, render, target_config_file};
@@ -15,6 +15,7 @@ pub(super) struct AddRequest<'a> {
     pub(super) name: Option<String>,
     pub(super) branch: Option<String>,
     pub(super) tag: Option<String>,
+    pub(super) version: Option<VersionRange>,
     pub(super) root: Option<String>,
     pub(super) include: Vec<String>,
     pub(super) exclude: Vec<String>,
@@ -55,6 +56,7 @@ pub(super) fn run_add(request: AddRequest<'_>) -> Result<()> {
             name,
             branch,
             tag,
+            version,
             root,
             include,
             exclude,
@@ -69,6 +71,7 @@ pub(super) fn run_add(request: AddRequest<'_>) -> Result<()> {
             name,
             branch,
             tag.as_deref(),
+            version.as_ref(),
             root.as_deref(),
             include,
             exclude,
@@ -84,6 +87,7 @@ pub(super) fn run_add(request: AddRequest<'_>) -> Result<()> {
             name,
             branch,
             tag,
+            version,
             root,
             include,
             exclude,
@@ -96,6 +100,7 @@ pub(super) fn run_add(request: AddRequest<'_>) -> Result<()> {
             LocalSourceSpec {
                 branch: branch.as_deref(),
                 tag: tag.as_deref(),
+                version: version.as_ref(),
                 root: root.as_deref(),
                 include,
                 exclude,
@@ -113,6 +118,7 @@ fn run_unbound_add(request: AddRequest<'_>) -> Result<()> {
         name,
         branch,
         tag,
+        version,
         root,
         include,
         exclude,
@@ -154,6 +160,9 @@ fn run_unbound_add(request: AddRequest<'_>) -> Result<()> {
             root.as_deref(),
         )?
     };
+    if let Some(range) = &version {
+        updated = config_edit::set_source_version(&updated, &name, range)?;
+    }
     if refinement.history {
         updated =
             config_edit::bind(&updated, "default", std::slice::from_ref(&name), refinement)?.text;
@@ -162,6 +171,7 @@ fn run_unbound_add(request: AddRequest<'_>) -> Result<()> {
     std::fs::write("phora.toml", &updated)?;
 
     let refspec = tag
+        .or(version.map(|range| range.to_string()))
         .or(branch)
         .map_or_else(String::new, |r| format!(" ({r})"));
     let description = format!("{}{refspec}", describe_source(&parsed));
@@ -327,6 +337,7 @@ fn inject_deploy_link(text: &str, name: &str) -> Result<String> {
 struct LocalSourceSpec<'a> {
     branch: Option<&'a str>,
     tag: Option<&'a str>,
+    version: Option<&'a VersionRange>,
     root: Option<&'a str>,
     include: Vec<String>,
     exclude: Vec<String>,
@@ -347,6 +358,9 @@ fn add_local(
         std::fs::read_to_string("phora.local.toml").unwrap_or_else(|_| "version = 1\n".to_owned());
     let mut updated =
         config_edit::upsert_source(&doc_text, &name, &target, spec.branch, spec.tag, spec.root)?;
+    if let Some(range) = spec.version {
+        updated = config_edit::set_source_version(&updated, &name, range)?;
+    }
     if symlink {
         updated = inject_deploy_link(&updated, &name)?;
     }
@@ -367,6 +381,7 @@ fn run_add_to_targets(
     name: Option<String>,
     branch: Option<String>,
     tag: Option<&str>,
+    version: Option<&VersionRange>,
     root: Option<&str>,
     include: Vec<String>,
     exclude: Vec<String>,
@@ -403,6 +418,9 @@ fn run_add_to_targets(
         refinement,
         &super::TtyMissingTarget { assume_yes },
     )?;
+    if let Some(range) = version {
+        updated = config_edit::set_source_version(&updated, &name, range)?;
+    }
     if symlink {
         updated = inject_deploy_link(&updated, &name)?;
     }

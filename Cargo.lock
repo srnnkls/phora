@@ -2565,6 +2565,7 @@ dependencies = [
  "reflink-copy",
  "rustix",
  "same-file",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

@@ -8,9 +8,9 @@ use gix::object::tree::EntryKind;
 use super::{Commit, Path, Refspec, SourceName, safe_component};
 
 use super::cache::{
-    MirrorFetch, MirrorStaging, fetch_into_mirror, is_sliced, lock_mirror, lock_mirror_for_key,
-    mirror_lock_path_for_key, mirror_path, mirror_path_for_key, open_mirror, reclone_mirror,
-    sweep_orphan_staging,
+    FetchScope, MirrorFetch, MirrorStaging, clone_sliced, fetch_into_mirror, is_sliced,
+    lock_mirror, lock_mirror_for_key, mirror_lock_path_for_key, mirror_path, mirror_path_for_key,
+    open_mirror, picked_tag, reclone_mirror, sweep_orphan_staging, tag_refspec,
 };
 use super::fetch::{Session, fetch_objects, use_configured_username};
 use super::inventory::{populate_inventory, snapshot_commit};
@@ -20,6 +20,7 @@ use super::snapshot::{
     SnapshotId, SourceDirectoryEntry, SourceDirectoryEntryKind, SourceEntry, SourceIdentity,
     SourceLocation, SourceStore, SourceTimestamp, commit_from_hex,
 };
+use super::version::{RangeQuery, VersionRange};
 use super::{
     MirrorKey, NormalizedUrl, Result, SourceEntryKind, SourceEntryMeta, SourceError,
     SourceInventory, SourcePath, WorktreeMirrorAddress, WorktreeMirrorGuard,
@@ -158,6 +159,12 @@ impl GitBackend {
         std::fs::create_dir_all(&self.git_dir)
             .map_err(|e| SourceError::Source(format!("source {source}: create git dir: {e}")))?;
         let staging = MirrorStaging::create(&self.git_dir, url);
+        if let Refspec::Version(range) = refspec {
+            let ranges = RangeQuery::new(Some(range.clone()), Vec::new());
+            let (repo, _) = clone_sliced(source, url, &staging.path, &[], &ranges)?;
+            let commit = resolve_in(&repo, source, refspec)?;
+            return read_blob_at(&repo, source, &commit, Path::new("phora.toml"));
+        }
 
         let mut prepare = gix::prepare_clone_bare(url, &staging.path)
             .map_err(|e| SourceError::Source(format!("prepare shallow clone {source}: {e}")))?
@@ -191,7 +198,8 @@ impl GitBackend {
 
         let session = match open_mirror(source, &mirror)? {
             Some(repo)
-                if matches!(fetch, MirrorFetch::Slice(_)) && holds_revision(&repo, revision) =>
+                if matches!(fetch.scope, FetchScope::Slice(_))
+                    && holds_revision(&repo, revision) =>
             {
                 None
             }
@@ -202,6 +210,7 @@ impl GitBackend {
                 {
                     return Err(SourceError::Source(message));
                 }
+                Err(unmatched @ SourceError::NoMatchingVersion { .. }) => return Err(unmatched),
                 Err(_) => reclone_mirror(&self.git_dir, source, url, &mirror, &fetch)?,
             },
             None => reclone_mirror(&self.git_dir, source, url, &mirror, &fetch)?,
@@ -232,8 +241,18 @@ impl GitBackend {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let plan = plans.get(mirror);
+        let planned = plan
+            .into_iter()
+            .flat_map(|plan| &plan.revisions)
+            .filter_map(requested_range)
+            .cloned()
+            .collect();
+        let ranges = RangeQuery::new(requested_range(revision).cloned(), planned);
         if plan.is_some_and(|plan| plan.history) {
-            return MirrorFetch::Full;
+            return MirrorFetch {
+                scope: FetchScope::Full,
+                ranges,
+            };
         }
         let mut refspecs = Vec::new();
         for revision in plan
@@ -247,7 +266,10 @@ impl GitBackend {
                 refspecs.push(refspec);
             }
         }
-        MirrorFetch::Slice(refspecs)
+        MirrorFetch {
+            scope: FetchScope::Slice(refspecs),
+            ranges,
+        }
     }
 
     pub(super) fn resolve_commit(
@@ -260,6 +282,13 @@ impl GitBackend {
         let repo = gix::open(&mirror)
             .map_err(|e| SourceError::Source(format!("open mirror {source}: {e}")))?;
         resolve_in(&repo, source, refspec)
+    }
+
+    fn picked_tag(&self, source: &SourceName, url: &str, range: &VersionRange) -> Result<String> {
+        let mirror = self.mirror_path(url);
+        let repo = gix::open(&mirror)
+            .map_err(|e| SourceError::Source(format!("open mirror {source}: {e}")))?;
+        picked_tag(source, &repo, range)
     }
 
     pub(super) fn authored_at(&self, source: &SourceName, url: &str, commit: &str) -> Result<u64> {
@@ -298,11 +327,22 @@ impl GitBackend {
 fn slice_refspec(revision: &RevisionSpec) -> Option<String> {
     Some(match revision {
         RevisionSpec::Branch(name) => format!("+refs/heads/{name}:refs/heads/{name}"),
-        RevisionSpec::Tag(name) => format!("+refs/tags/{name}:refs/tags/{name}"),
+        RevisionSpec::Tag(name) => tag_refspec(name),
         RevisionSpec::Commit(commit) => format!("+{commit}:refs/phora/commits/{commit}"),
         RevisionSpec::Default => format!("+HEAD:{DEFAULT_SLICE_REF}"),
-        RevisionSpec::None => return None,
+        RevisionSpec::Version(_) | RevisionSpec::None => return None,
     })
+}
+
+fn requested_range(revision: &RevisionSpec) -> Option<&VersionRange> {
+    match revision {
+        RevisionSpec::Version(range) => Some(range),
+        RevisionSpec::Branch(_)
+        | RevisionSpec::Tag(_)
+        | RevisionSpec::Commit(_)
+        | RevisionSpec::Default
+        | RevisionSpec::None => None,
+    }
 }
 
 fn holds_revision(repo: &gix::Repository, revision: &RevisionSpec) -> bool {
@@ -317,7 +357,7 @@ fn shallow_ref_name(refspec: &Refspec) -> Option<String> {
     match refspec {
         Refspec::Branch(name) => Some(format!("refs/heads/{name}")),
         Refspec::Tag(name) => Some(format!("refs/tags/{name}")),
-        Refspec::Rev(_) | Refspec::Default | Refspec::None => None,
+        Refspec::Version(_) | Refspec::Rev(_) | Refspec::Default | Refspec::None => None,
     }
 }
 
@@ -333,6 +373,10 @@ fn resolve_in(repo: &gix::Repository, source: &SourceName, refspec: &Refspec) ->
             .map_err(|e| SourceError::Source(format!("tag {name} in {source}: {e}")))?
             .peel_to_commit()
             .map_err(|e| SourceError::Source(format!("peel tag {name} in {source}: {e}")))?,
+        Refspec::Version(range) => {
+            let tag = picked_tag(source, repo, range)?;
+            return resolve_in(repo, source, &Refspec::Tag(tag));
+        }
         Refspec::Rev(rev) => {
             let commit: Commit = rev
                 .parse()
@@ -551,7 +595,13 @@ impl SourceStore for GitBackend {
                         request.name
                     )));
                 }
-                let refspec = legacy_refspec(&request.revision);
+                let tag = requested_range(&request.revision)
+                    .map(|range| self.picked_tag(&request.name, url, range))
+                    .transpose()?;
+                let refspec = match &tag {
+                    Some(tag) => Refspec::Tag(tag.clone()),
+                    None => legacy_refspec(&request.revision),
+                };
                 let commit = self.resolve_commit(&request.name, url, &refspec)?;
                 let authored_at = self.authored_at(&request.name, url, &commit)?;
                 let commit = commit_from_hex(&commit)?;
@@ -562,7 +612,10 @@ impl SourceStore for GitBackend {
                         mirror: MirrorKey::from_url(&normalized),
                         commit: commit.clone(),
                     },
-                    revision: ResolvedRevision::Commit(commit),
+                    revision: match tag {
+                        Some(tag) => ResolvedRevision::Version { tag, commit },
+                        None => ResolvedRevision::Commit(commit),
+                    },
                     authored_at: SourceTimestamp::from_unix_seconds(authored_at),
                     normalized_location: SourceIdentity::Git(normalized),
                 })
@@ -1101,6 +1154,7 @@ fn legacy_refspec(revision: &RevisionSpec) -> Refspec {
     match revision {
         RevisionSpec::Branch(name) => Refspec::Branch(name.clone()),
         RevisionSpec::Tag(name) => Refspec::Tag(name.clone()),
+        RevisionSpec::Version(range) => Refspec::Version(range.clone()),
         RevisionSpec::Commit(commit) => Refspec::Rev(commit.to_string()),
         RevisionSpec::Default => Refspec::Default,
         RevisionSpec::None => Refspec::None,

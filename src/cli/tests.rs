@@ -315,6 +315,7 @@ fn consumer_locked(name: &str, git: &str) -> crate::lock::LockedSource {
         r#ref: None,
         instance: None,
         build: None,
+        tag: None,
     }
 }
 
@@ -1710,6 +1711,7 @@ fn run_add_end_to_end_persists_symbolic_source_to_phora_toml() {
             local: false,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add must succeed for a symbolic colon alias");
     });
@@ -1760,6 +1762,7 @@ fn run_add_persists_local_path_source_for_absolute_dir() {
             local: false,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add must accept an absolute local path source");
     });
@@ -1815,6 +1818,7 @@ fn run_add_to_target_persists_local_path_source() {
             local: false,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --to must accept a local path source");
     });
@@ -2005,6 +2009,7 @@ fn lock_with(name: &str, git: &str, resolved: &str) -> Lock {
             r#ref: None,
             instance: None,
             build: None,
+            tag: None,
         }],
         trusted_hooks: Vec::new(),
         candidate_hooks: Vec::new(),
@@ -2870,6 +2875,7 @@ fn add_local_writes_path_local_path_to_phora_local_toml() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --local must succeed for an existing dir");
     });
@@ -2912,6 +2918,7 @@ fn add_symlink_writes_path_and_deploy_link_to_local_toml() {
             local: false,
             symlink: true,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --symlink must succeed for an existing dir");
     });
@@ -2958,6 +2965,7 @@ fn add_local_infers_name_from_path_basename() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --local with no --name must succeed");
     });
@@ -2992,6 +3000,7 @@ fn add_symlink_implies_local_overlay_and_is_valid() {
             local: false,
             symlink: true,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --symlink must succeed");
     });
@@ -3035,6 +3044,7 @@ fn add_local_and_symlink_together_equals_symlink() {
                 symlink,
                 assume_yes: false,
                 refinement: &config_edit::BindRefinement::default(),
+                version: None,
             })
             .expect("run_add must not error");
         });
@@ -3096,6 +3106,7 @@ fn add_without_flags_still_writes_phora_toml() {
             local: false,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add with no overlay flags must keep its remote behavior");
     });
@@ -3138,6 +3149,7 @@ fn add_local_canonicalizes_relative_path_to_absolute() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("run_add --local must accept a relative existing path");
     });
@@ -3176,6 +3188,7 @@ fn add_local_errors_when_path_does_not_exist() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect_err("--local on a nonexistent path must error")
     });
@@ -3219,6 +3232,7 @@ fn add_local_rejects_non_directory_path() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect_err("--local on a regular file must error")
     });
@@ -3268,6 +3282,7 @@ fn add_local_preserves_siblings_and_replaces_same_name_in_overlay() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("adding a new overlay source must succeed");
     });
@@ -3298,6 +3313,7 @@ fn add_local_preserves_siblings_and_replaces_same_name_in_overlay() {
             local: true,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("re-adding the same name must succeed");
     });
@@ -3345,6 +3361,7 @@ fn add_symlink_overlay_overrides_base_source_after_merge() {
             local: false,
             symlink: true,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("--symlink --name app must write the overlay");
     });
@@ -3898,6 +3915,7 @@ fn add_to_with_refinement_flags_writes_source_and_table_binding() {
                 r#as: Some("nvim".to_owned()),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add --to editor --as nvim --root nvim` must succeed");
@@ -3967,6 +3985,7 @@ fn add_to_with_no_refinement_flags_writes_a_bare_string_binding() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add --to editor` with no refinement flags must succeed");
@@ -4026,6 +4045,7 @@ fn add_as_with_multiple_targets_errors() {
                 r#as: Some("nvim".to_owned()),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
     });
@@ -4066,6 +4086,7 @@ fn add_to_a_single_target_with_as_is_the_happy_path() {
                 r#as: Some("nvim".to_owned()),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect(
@@ -4113,6 +4134,7 @@ fn bare_add_without_to_does_not_touch_targets() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("bare `add` with no `--to` must succeed");
@@ -4167,6 +4189,7 @@ fn add_to_with_root_scopes_the_source_not_the_binding() {
                 r#as: Some("nvim".to_owned()),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add --to editor --as nvim --root nvim` must succeed");
@@ -4221,6 +4244,7 @@ fn add_to_with_url_embedded_root_sets_the_source_root() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add github:owner/repo/subdir --to editor` must succeed");
@@ -4283,6 +4307,7 @@ fn bare_add_with_root_still_sets_the_source_root() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("bare `add --root` (no `--to`) must succeed");
@@ -4321,6 +4346,7 @@ fn add_as_without_to_errors() {
                 r#as: Some("nvim".to_owned()),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
     });
@@ -4362,6 +4388,7 @@ fn add_local_with_to_errors() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
     });
@@ -4403,6 +4430,7 @@ fn add_to_multiple_targets_writes_a_binding_in_each() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add --to editor --to shell` must succeed");
@@ -4455,6 +4483,7 @@ fn add_to_with_include_exclude_writes_arrays_on_the_source() {
                 r#as: None,
                 include: vec!["*.lua".to_owned()],
                 exclude: vec![".git".to_owned()],
+                version: None,
             },
         })
         .expect("`add --to editor --include --exclude` must succeed");
@@ -4494,6 +4523,7 @@ fn bare_add_routes_repeatable_include_exclude_root_to_the_source_not_the_binding
             local: false,
             symlink: false,
             refinement: &config_edit::BindRefinement::default(),
+            version: None,
         })
         .expect("`add --include --include --exclude --root` must succeed");
     });
@@ -4558,6 +4588,7 @@ fn add_to_target_without_sources_array_creates_the_array_and_binds() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
         .expect("`add --to editor` must materialize a missing `sources` array, not error");
@@ -4604,6 +4635,7 @@ fn add_to_nonexistent_target_errors_and_leaves_file_untouched() {
                 r#as: None,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                version: None,
             },
         })
     });
@@ -5567,6 +5599,7 @@ fn locked_split(name: &str, r#ref: Option<&str>) -> LockedSource {
         r#ref: r#ref.map(str::to_owned),
         instance: None,
         build: None,
+        tag: None,
     }
 }
 
