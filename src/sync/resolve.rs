@@ -34,6 +34,8 @@ pub(super) struct ImportResolution {
     pub source: String,
     pub refspec: Refspec,
     pub pin: Option<ManifestPin>,
+    pub declared_in: String,
+    pub own_files: String,
 }
 
 /// A distinct resolution unit: one (source, effective ref) pair to resolve and lock.

@@ -320,7 +320,8 @@ fn a_lock_whose_import_entry_fell_behind_keeps_the_deployed_commit() {
         write(&chain.project.join("phora.lock"), &text);
         chain.advance("inner", "three");
 
-        chain.succeeds(policy);
+        let stderr = chain.succeeds(policy);
+        assert!(!stderr.contains("moved for target"), "{stderr}");
         chain.assert_chain("one", "two", "one");
         let lock = chain.lock();
         let [entry] = imports_of(&lock, "inner")[..] else {
