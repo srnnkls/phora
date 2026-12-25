@@ -13,10 +13,12 @@ use crate::config::{
     ToolGrant, admit_transitive_hooks, hook_preimage,
 };
 use crate::error::{Error, Result};
+use crate::lock::Lock;
 use crate::projection::offer::OfferSelection;
 use crate::source::transitive::ManifestPin;
 use crate::source::{
-    Commit, ResolvePolicy, ResolveRequest, RevisionSpec, SourceLocation, SourceName, SourceStore,
+    Commit, NormalizedUrl, ResolvePolicy, ResolveRequest, RevisionSpec, SourceLocation, SourceName,
+    SourceStore,
 };
 
 use super::SourcePolicy;
@@ -388,36 +390,109 @@ fn locked_import_commit<'l>(
         .map(|entry| entry.commit.as_str())
 }
 
-/// The commit a nested import's version range is locked at.
-fn locked_range_commit(
-    locked_name: &str,
-    base: &ParsedSource,
-    source: &ParsedSource,
-    declared: &[Refspec],
-    ctx: &WalkCtx<'_>,
-) -> Option<String> {
-    match source.refspec() {
-        Refspec::Version(_) => {
-            let mut lock = ctx.pins.lock?.clone();
-            lock.follow_ranges(locked_name, &base.refspec(), declared);
-            locked_import_commit(
-                locked_name,
-                base,
-                source,
-                Some(&lock),
-                ctx.consumer_hosts,
-                base.protocol()
-                    .or(ctx.default_protocol)
-                    .unwrap_or(Protocol::Https),
-            )
-            .map(str::to_owned)
-        }
-        Refspec::Branch(_)
-        | Refspec::Tag(_)
-        | Refspec::Rev(_)
-        | Refspec::Default
-        | Refspec::None => None,
+/// An import a package's target makes of another package.
+struct NestedImport<'a> {
+    parent: &'a Instance,
+    import: &'a OfferBinding,
+    target: &'a str,
+    base: &'a ParsedSource,
+    source: &'a ParsedSource,
+    remote: &'a str,
+    /// The refs every import of this source under `parent` declares.
+    declared: &'a [Refspec],
+    depth: usize,
+}
+
+impl NestedImport<'_> {
+    fn locked_name(&self) -> String {
+        self.parent
+            .key(&Member::Named(self.import.source().to_owned()))
     }
+
+    /// Reads the manifest at the locked commit, or at the ref's tip when the lock holds none.
+    fn acquire(&self, ctx: &WalkCtx<'_>) -> Result<(ManifestPin, TransitiveManifest)> {
+        let Some((lock, commit)) = ctx.pins.lock.and_then(|lock| {
+            let commit = self.locked_commit(lock, ctx)?;
+            Some((lock, commit))
+        }) else {
+            return self.read(None, ctx);
+        };
+        let (pin, manifest) = self.read(Some(&commit), ctx)?;
+        let instance = self.instance(&pin, &self.layout(&manifest)?);
+        match files_ahead_of_import(lock, self.parent, &instance, self.remote) {
+            Some(deployed) => self.read(Some(deployed), ctx),
+            None => Ok((pin, manifest)),
+        }
+    }
+
+    fn locked_commit(&self, lock: &Lock, ctx: &WalkCtx<'_>) -> Option<String> {
+        let name = self.locked_name();
+        let mut lock = lock.clone();
+        lock.follow_ranges(&name, &self.base.refspec(), self.declared);
+        locked_import_commit(
+            &name,
+            self.base,
+            self.source,
+            Some(&lock),
+            ctx.consumer_hosts,
+            self.base
+                .protocol()
+                .or(ctx.default_protocol)
+                .unwrap_or(Protocol::Https),
+        )
+        .map(str::to_owned)
+    }
+
+    fn read(
+        &self,
+        commit: Option<&str>,
+        ctx: &WalkCtx<'_>,
+    ) -> Result<(ManifestPin, TransitiveManifest)> {
+        fetch_manifest(
+            self.import.source(),
+            self.source,
+            self.remote,
+            ctx.backend,
+            self.depth,
+            ctx.pins,
+            commit,
+        )
+    }
+
+    fn layout<'m>(&self, manifest: &'m TransitiveManifest) -> Result<OfferLayout<'m>> {
+        OfferLayout::new(manifest, self.import.offer())
+            .map_err(|e| at_depth(self.import.source(), self.depth, &e.to_string()))
+    }
+
+    fn instance(&self, pin: &ManifestPin, layout: &OfferLayout<'_>) -> Instance {
+        import_instance(
+            &self.parent.stable_key(),
+            &self.import.identity,
+            self.target,
+            self.remote,
+            &self.source.refspec(),
+            &pin.commit,
+        )
+        .placed_at(&layout.root)
+    }
+}
+
+/// The commit the lock holds an import's own files at when no source of `parent` is locked at it.
+/// Phora 0.9.0 and older moved a nested import's files and left the import's entry behind.
+fn files_ahead_of_import<'l>(
+    lock: &'l Lock,
+    parent: &Instance,
+    import: &Instance,
+    remote: &str,
+) -> Option<&'l str> {
+    let files = lock
+        .find_entry(&import.key(&Member::Files), None)
+        .filter(|files| NormalizedUrl::parse(&files.git) == NormalizedUrl::parse(remote))?;
+    let parent = parent.stable_key();
+    let recorded = lock.sources.iter().any(|entry| {
+        entry.commit == files.commit && entry.instance.as_deref() == Some(parent.as_str())
+    });
+    (!recorded).then_some(files.commit.as_str())
 }
 
 /// A linked package is read live; only a local working tree can be linked.
@@ -492,8 +567,8 @@ struct WalkCtx<'a> {
     root_offer: &'a str,
 }
 
-/// Checked at the top of every `fetch_manifest` so no depth reads an unpinned or drifted node
-/// under a pin-requiring policy.
+/// Checked at the top of every `fetch_manifest` so no depth reads an unpinned node under a
+/// pin-requiring policy.
 struct PinGate<'a> {
     policy: SourcePolicy,
     lock: Option<&'a crate::lock::Lock>,
@@ -813,13 +888,6 @@ fn namespace_dep_sources(
             descend_for_validation(inner_name, &parsed, &remote, ctx, depth + 1)?;
         }
         let namespaced = instance.key(&Member::Named(inner_name.clone()));
-        for import in nested.iter().filter(|i| i.source() == inner_name) {
-            ctx.graph.import_refs.push(ImportResolution {
-                source: namespaced.clone(),
-                refspec: import.resolve(&parsed)?.refspec(),
-                pin: None,
-            });
-        }
         ctx.graph.remotes.insert(namespaced.clone(), remote);
         ctx.graph.sources.insert(namespaced.clone(), parsed);
         ctx.graph
@@ -877,33 +945,24 @@ fn compose_nested_offers(
             .filter(|sibling| sibling.source() == inner_name)
             .map(|sibling| sibling.refspec().unwrap_or_else(|| inner_base.refspec()))
             .collect();
-        let held = locked_range_commit(
-            &parent_instance.key(&Member::Named(inner_name.to_owned())),
-            &inner_base,
-            &inner_parsed,
-            &declared,
-            ctx,
-        );
-        let (inner_pin, inner_manifest) = fetch_manifest(
-            inner_name,
-            &inner_parsed,
-            &inner_remote,
-            ctx.backend,
-            depth + 1,
-            ctx.pins,
-            held.as_deref(),
-        )?;
-        let inner_layout = OfferLayout::new(&inner_manifest, import.offer())
-            .map_err(|e| at_depth(inner_name, depth + 1, &e.to_string()))?;
-        let inner_instance = import_instance(
-            &parent_instance.stable_key(),
-            &import.identity,
-            dep_target_name,
-            &inner_remote,
-            &inner_parsed.refspec(),
-            &inner_pin.commit,
-        )
-        .placed_at(&inner_layout.root);
+        let nested = NestedImport {
+            parent: parent_instance,
+            import,
+            target: dep_target_name,
+            base: &inner_base,
+            source: &inner_parsed,
+            remote: &inner_remote,
+            declared: &declared,
+            depth: depth + 1,
+        };
+        let (inner_pin, inner_manifest) = nested.acquire(ctx)?;
+        let inner_layout = nested.layout(&inner_manifest)?;
+        let inner_instance = nested.instance(&inner_pin, &inner_layout);
+        ctx.graph.import_refs.push(ImportResolution {
+            source: nested.locked_name(),
+            refspec: inner_parsed.refspec(),
+            pin: Some(inner_pin),
+        });
         let inner_node = inner_instance.fetch_node().clone();
         ctx.visited.insert(inner_node.clone());
         if ctx.ancestors.contains(&inner_node) {
@@ -964,34 +1023,16 @@ fn descend_for_validation(
 }
 
 impl PinGate<'_> {
-    fn require_pinned<'l>(
-        &'l self,
+    fn require_pinned<'c>(
+        &self,
+        commit: Option<&'c str>,
         name: &str,
-        remote: &str,
-        refspec: &Refspec,
         depth: usize,
-    ) -> Result<Option<&'l str>> {
-        if !self.policy.requires_pins() {
-            return Ok(None);
+    ) -> Result<Option<&'c str>> {
+        if commit.is_none() && self.policy.requires_pins() {
+            return Err(unpinned_transitive(self.policy, name, depth));
         }
-        let remote_id = crate::source::NormalizedUrl::parse(remote);
-        let nested_suffix = format!("%{name}");
-        let entry = self.lock.and_then(|lock| {
-            lock.sources.iter().find(|s| {
-                let identity_ok =
-                    crate::source::NormalizedUrl::parse(&s.git) == remote_id && s.pins_ref(refspec);
-                let scope_ok = if depth > 1 {
-                    s.instance.is_some() && s.name.ends_with(&nested_suffix)
-                } else {
-                    s.instance.is_none() && s.name == name
-                };
-                identity_ok && scope_ok
-            })
-        });
-        match entry {
-            Some(locked) => Ok(Some(locked.commit.as_str())),
-            None => Err(unpinned_transitive(self.policy, name, depth)),
-        }
+        Ok(commit)
     }
 }
 
@@ -1180,10 +1221,7 @@ fn fetch_manifest(
     pins: &PinGate<'_>,
     held: Option<&str>,
 ) -> Result<(ManifestPin, TransitiveManifest)> {
-    let pinned = match held {
-        Some(commit) => Some(commit),
-        None => pins.require_pinned(name, remote, &source.refspec(), depth)?,
-    };
+    let pinned = pins.require_pinned(held, name, depth)?;
     let source_name = SourceName::trusted(name.to_owned());
     crate::source::transitive::acquire_dependency_manifest(
         backend,
@@ -1474,12 +1512,7 @@ mod tests {
             lock: None,
         };
         let pinned = gate
-            .require_pinned(
-                "dep",
-                "https://x/r.git",
-                &Refspec::Branch("main".to_owned()),
-                1,
-            )
+            .require_pinned(None, "dep", 1)
             .expect("a non-frozen gate never errors");
         assert!(
             pinned.is_none(),
@@ -1500,12 +1533,7 @@ mod tests {
             lock: Some(&lock),
         };
         let err = gate
-            .require_pinned(
-                "inner",
-                "https://dep/inner.git",
-                &Refspec::Branch("main".to_owned()),
-                2,
-            )
+            .require_pinned(None, "inner", 2)
             .expect_err("an unpinned nested node must hard-error under --frozen");
         let msg = err.to_string();
         assert!(
