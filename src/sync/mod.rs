@@ -11,6 +11,7 @@ pub(crate) mod hooks;
 pub mod inspect;
 pub mod journal;
 pub mod model;
+mod moved;
 pub(crate) mod observe;
 mod pins;
 mod plan;
@@ -1351,13 +1352,23 @@ fn sync_workspace<R: StateStore>(
         .unwrap_or_default();
     record_candidate_hooks(&mut base_lock, &hook_candidates);
 
-    collect_ref_transitions(
+    for transition in moved::ref_transitions(
         &effective_config,
         &parsed,
-        effective_lock.as_ref(),
+        &import_refs,
+        moved::BeforeRun {
+            lock: effective_lock.as_ref(),
+            records: &recorded_after_recovery,
+        },
         &routed.commits,
-        &mut events,
-    );
+    ) {
+        events.push_warning(SyncWarning::ReferenceMoved {
+            source: transition.source,
+            target: transition.target,
+            from: transition.from,
+            to: transition.to,
+        });
+    }
     input.sink().phase_started(Phase::Project);
     let mut projection = project_sync_workspace(
         &effective_config,
@@ -1931,31 +1942,6 @@ fn pin_label(ref_label: &str, commit: &str) -> String {
     }
 }
 
-fn collect_ref_transitions(
-    config: &Config,
-    parsed: &BTreeMap<String, ParsedSource>,
-    effective_lock: Option<&Lock>,
-    resolved_commits: &BTreeMap<(String, String), String>,
-    events: &mut SyncEvents,
-) {
-    for transition in ref_transitions(config, parsed, effective_lock, resolved_commits) {
-        events.push_warning(SyncWarning::ReferenceMoved {
-            source: transition.source,
-            target: transition.target,
-            from: transition.from,
-            to: transition.to,
-        });
-    }
-}
-
-#[derive(Debug)]
-struct RefTransition {
-    source: String,
-    target: String,
-    from: String,
-    to: String,
-}
-
 #[cfg(test)]
 fn ref_transition_lines(
     config: &Config,
@@ -1963,7 +1949,11 @@ fn ref_transition_lines(
     effective_lock: Option<&Lock>,
     resolved_commits: &BTreeMap<(String, String), String>,
 ) -> Vec<String> {
-    ref_transitions(config, parsed, effective_lock, resolved_commits)
+    let before = moved::BeforeRun {
+        lock: effective_lock,
+        records: &[],
+    };
+    moved::ref_transitions(config, parsed, &[], before, resolved_commits)
         .into_iter()
         .map(|transition| {
             format!(
@@ -1972,46 +1962,6 @@ fn ref_transition_lines(
             )
         })
         .collect()
-}
-
-fn ref_transitions(
-    config: &Config,
-    parsed: &BTreeMap<String, ParsedSource>,
-    effective_lock: Option<&Lock>,
-    resolved_commits: &BTreeMap<(String, String), String>,
-) -> Vec<RefTransition> {
-    let mut transitions = Vec::new();
-    for (target_name, target) in &config.targets {
-        for binding in target.resolve_sources(parsed) {
-            let Some(source) = parsed.get(binding.source) else {
-                continue;
-            };
-            let encoded_ref = crate::lock::encode_ref(&binding.effective_ref);
-            let Some(new_commit) = resolved_commits.get(&(binding.source.to_owned(), encoded_ref))
-            else {
-                continue;
-            };
-            let discriminator =
-                crate::lock::ref_discriminator(&binding.effective_ref, &source.refspec());
-            let Some(old) = effective_lock
-                .and_then(|lock| lock.find_entry(binding.source, discriminator.as_deref()))
-            else {
-                continue;
-            };
-            if &old.commit == new_commit {
-                continue;
-            }
-            let from = pin_label(&old.resolved, &old.commit);
-            let to = pin_label(&binding.effective_ref.to_string(), new_commit);
-            transitions.push(RefTransition {
-                source: binding.source.to_owned(),
-                target: target_name.clone(),
-                from,
-                to,
-            });
-        }
-    }
-    transitions
 }
 
 /// Resolves the composed transitive graph OFFLINE (frozen reads of the pinned dep manifests

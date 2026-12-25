@@ -266,7 +266,13 @@ pub(super) fn resolve_transitive_graph(
     for (anchor_name, anchor) in &config.targets {
         for import in anchor.offer_bindings.iter().flatten() {
             let imported = import.source();
-            let (manifest, snapshot, instance) = acquire_root_import(
+            let RootPackage {
+                manifest,
+                snapshot,
+                instance,
+                refspec,
+                pin,
+            } = acquire_root_import(
                 &RootImport {
                     config,
                     parsed,
@@ -277,12 +283,18 @@ pub(super) fn resolve_transitive_graph(
                 },
                 import,
                 anchor_name,
-                &mut graph,
             )?;
             let layout = OfferLayout::new(&manifest, import.offer())
                 .map_err(|e| Error::Config(format!("source `{imported}`: {e}")))?;
             let instance = instance.placed_at(&layout.root);
             visited.insert(instance.fetch_node().clone());
+            graph.import_refs.push(ImportResolution {
+                source: imported.to_owned(),
+                refspec,
+                pin,
+                declared_in: anchor_name.clone(),
+                own_files: instance.key(&Member::Files),
+            });
             compose_dep(
                 &instance,
                 &anchor.expanded_path(),
@@ -321,13 +333,20 @@ struct RootImport<'a> {
     effective_lock: Option<&'a crate::lock::Lock>,
 }
 
+struct RootPackage<'a> {
+    manifest: TransitiveManifest,
+    snapshot: PackageSnapshot<'a>,
+    instance: Instance,
+    refspec: Refspec,
+    pin: Option<ManifestPin>,
+}
+
 /// Pins a consumer-bound transitive source and reads its manifest at that pin.
 fn acquire_root_import<'a>(
     root: &RootImport<'a>,
     import: &OfferBinding,
     anchor_name: &str,
-    graph: &mut ResolvedGraph,
-) -> Result<(TransitiveManifest, PackageSnapshot<'a>, Instance)> {
+) -> Result<RootPackage<'a>> {
     let imported = import.source();
     let base = root
         .parsed
@@ -367,12 +386,13 @@ fn acquire_root_import<'a>(
         &source.refspec(),
         commit,
     );
-    graph.import_refs.push(ImportResolution {
-        source: imported.to_owned(),
+    Ok(RootPackage {
+        manifest,
+        snapshot,
+        instance,
         refspec: source.refspec(),
         pin,
-    });
-    Ok((manifest, snapshot, instance))
+    })
 }
 
 fn locked_import_commit<'l>(
@@ -962,6 +982,8 @@ fn compose_nested_offers(
             source: nested.locked_name(),
             refspec: inner_parsed.refspec(),
             pin: Some(inner_pin),
+            declared_in: parent_instance.key(&Member::Named(dep_target_name.to_owned())),
+            own_files: inner_instance.key(&Member::Files),
         });
         let inner_node = inner_instance.fetch_node().clone();
         ctx.visited.insert(inner_node.clone());

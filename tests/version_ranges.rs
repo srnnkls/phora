@@ -454,6 +454,125 @@ fn update_reads_refs_afresh_beside_a_pinned_revision() {
     assert_eq!(fixture.deployed("tip"), "v0.1.1");
 }
 
+fn moves(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|line| line.contains("moved for target"))
+        .map(|line| line.trim_start_matches([' ', '!']))
+        .collect()
+}
+
+#[test]
+fn a_binding_warns_when_its_new_ref_moves_its_commit() {
+    let fixture = Fixture::new(&["v0.1.0", "v0.2.0", "v0.3.0"]);
+    let at = |label: &str, tag: &str| format!("{label} ({})", short(&fixture.released(tag)));
+    let moved = |target: &str, from: String, to: String| {
+        format!("tool moved for target {target}: {from} → {to}")
+    };
+    let steps = [
+        (["", ""], vec![]),
+        (
+            ["", "tag = \"v0.1.0\""],
+            vec![moved("b", at("default", "v0.3.0"), at("v0.1.0", "v0.1.0"))],
+        ),
+        (
+            ["tag = \"v0.2.0\"", "tag = \"v0.2.0\""],
+            vec![
+                moved("a", at("default", "v0.3.0"), at("v0.2.0", "v0.2.0")),
+                moved("b", at("v0.1.0", "v0.1.0"), at("v0.2.0", "v0.2.0")),
+            ],
+        ),
+        (
+            ["version = \"0.1\"", "tag = \"v0.2.0\""],
+            vec![moved("a", at("v0.2.0", "v0.2.0"), at("0.1", "v0.1.0"))],
+        ),
+        (["version = \">=0.1, <0.3\"", "tag = \"v0.2.0\""], vec![]),
+        (
+            ["version = \"0.3\"", "tag = \"v0.2.0\""],
+            vec![moved("a", at(">=0.1, <0.3", "v0.1.0"), at("0.3", "v0.3.0"))],
+        ),
+        (["", "tag = \"v0.2.0\""], vec![]),
+        (
+            ["", ""],
+            vec![moved("b", at("v0.2.0", "v0.2.0"), at("default", "v0.3.0"))],
+        ),
+        (["branch = \"main\"", ""], vec![]),
+    ];
+
+    for ([a, b], expected) in steps {
+        fixture.configure("", &[("a", a), ("b", b)]);
+        let stderr = fixture.succeeds(&["sync"]);
+        assert_eq!(moves(&stderr), expected, "a: {a:?}, b: {b:?}");
+        assert!(moves(&fixture.succeeds(&["sync"])).is_empty());
+    }
+}
+
+#[test]
+fn a_binding_warns_from_the_lock_in_a_fresh_checkout() {
+    let fixture = Fixture::new(&["v0.1.0", "v0.2.0"]);
+    fixture.bind(&[("out", "0.1")]);
+    fixture.succeeds(&["sync"]);
+    for deployed in [
+        fixture.root.path().join("state"),
+        fixture.project.join("out"),
+    ] {
+        std::fs::remove_dir_all(deployed).expect("forget the deployment");
+    }
+
+    fixture.bind(&[("out", "0.2")]);
+    assert_eq!(
+        moves(&fixture.succeeds(&["sync"])),
+        [format!(
+            "tool moved for target out: 0.1 ({}) → 0.2 ({})",
+            short(&fixture.released("v0.1.0")),
+            short(&fixture.released("v0.2.0"))
+        )]
+    );
+}
+
+#[test]
+fn a_new_binding_is_not_reported_as_moved() {
+    let fixture = Fixture::new(&["v0.1.0", "v0.2.0"]);
+    fixture.bind(&[("kept", "0.1"), ("removed", "=0.1.0")]);
+    fixture.succeeds(&["sync"]);
+
+    fixture.bind(&[("kept", "0.1"), ("added", "0.2")]);
+    assert!(moves(&fixture.succeeds(&["sync"])).is_empty());
+}
+
+#[test]
+fn an_import_warns_under_the_name_its_binding_has() {
+    let package = Package::new();
+    package.fixture.release("v0.2.0");
+    package.release("v1.0.0", "", "tag = \"v0.1.0\"");
+    package.release("v1.1.0", "", "tag = \"v0.2.0\"");
+    package.import("tag = \"v1.0.0\"", "");
+    package.fixture.succeeds(&["sync"]);
+
+    package.import("tag = \"v1.0.0\"", "tag = \"v1.1.0\"");
+    let stderr = package.fixture.succeeds(&["sync"]);
+    let commit = |tag: &str| commit_of(&package.package, tag)[..8].to_owned();
+    let of_import = format!(
+        "package moved for target out: v1.0.0 ({}) → v1.1.0 ({})",
+        commit("v1.0.0"),
+        commit("v1.1.0")
+    );
+    let of_tool = format!(
+        "v0.1.0 ({}) → v0.2.0 ({})",
+        short(&package.fixture.released("v0.1.0")),
+        short(&package.fixture.released("v0.2.0"))
+    );
+    let moves = moves(&stderr);
+    assert_eq!(moves.len(), 2, "{moves:?}");
+    assert!(moves.contains(&of_import.as_str()), "{moves:?}");
+    assert!(
+        moves
+            .iter()
+            .any(|line| line.starts_with("tool moved") && line.ends_with(&of_tool)),
+        "{moves:?}"
+    );
+}
+
 struct Package {
     fixture: Fixture,
     package: PathBuf,
