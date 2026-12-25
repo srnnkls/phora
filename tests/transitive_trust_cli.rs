@@ -1164,11 +1164,11 @@ fn trust_list_for_one_dep_does_not_render_another_deps_changed_path() {
     git(&dep_e2, &["add", "-A"]);
     git(&dep_e2, &["commit", "-m", "tamper e2 only"]);
 
-    let resync = run(&fixture, &["sync", "--no-transitive-hooks"]);
+    let update = run(&fixture, &["update"]);
     assert!(
-        resync.status.success(),
-        "re-sync must succeed; stderr: {}",
-        String::from_utf8_lossy(&resync.stderr)
+        update.status.success(),
+        "update must succeed; stderr: {}",
+        String::from_utf8_lossy(&update.stderr)
     );
 
     let out = run(&fixture, &["trust", "depA", "--list"]);
