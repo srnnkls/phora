@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0](https://github.com/srnnkls/phora/compare/v0.9.0...v0.10.0) - 2026-12-27
+
+### Features
+
+- [**breaking**] Pin git sources to a version range
+
+### Bug Fixes
+
+- *(sync)* Warn when a binding's new ref moves its commit
+- *(sync)* Keep a dependency's own imports at their locked commits
+
+[0.10.0]: https://github.com/srnnkls/phora/compare/v0.9.0...v0.10.0
+
+
 ## [0.9.0](https://github.com/srnnkls/phora/compare/v0.8.2...v0.9.0) - 2026-12-21
 
 ### Bug Fixes
