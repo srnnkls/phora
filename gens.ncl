@@ -12,14 +12,14 @@ let loqui = import loqui in
 & {
   license.terms = 'Mit { holder = "Sören Nikolaus", year = "2026" },
   scrut.environment = { GIT_AUTHOR_DATE = "@1700000000 +0000", GIT_COMMITTER_DATE = "@1800000000 +0000" },
-  hk.layers.phora =
+  hk.hooks =
     let rust_glob = ["src/**/*.rs", "tests/**/*.rs", "build.rs", "Cargo.toml", "Cargo.lock"] in
     {
-      fast = {
+      pre-commit.steps = {
         fmt = { glob = rust_glob, check = "cargo fmt --check", fix = "cargo fmt" },
         clippy = { glob = rust_glob, check = "cargo clippy --all-targets -- -D warnings" },
       },
-      heavy = {
+      check.steps = {
         test = { glob = rust_glob, check = "cargo nextest run && cargo test --doc" },
         integration = {
           glob = ["src/**/*.rs", "tests/scrut/*.md", "tests/scrut/fixture", "Cargo.toml", "Cargo.lock"],
@@ -34,7 +34,7 @@ let loqui = import loqui in
     env.CARGO_INCREMENTAL = "0",
     strategy.matrix.os = ["ubuntu-latest", "mini"],
   },
-  jactionlint.self-hosted-runner.labels = ["mini"],
+  arbitre.self-hosted-runner.labels = ["mini"],
 }
 & loqui.git
 & {

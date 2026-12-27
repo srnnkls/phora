@@ -1,47 +1,10 @@
-// Written by gens: the gate of the loqui common package, with the steps of every `hk.layers`
-// entry in `gens.ncl`.
+// Written by gens: the hooks of the loqui packages and of `hk.hooks` in `gens.ncl`.
 amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
 import "pkl:json"
 
-// Steps every project runs: managed files as gens wrote them, one toolchain locally and in CI,
-// and sound workflows.
-local pins: Mapping<String, Config.Step> = new {
-  ["gens"] {
-    check = "gens sync --check"
-    fix = "gens sync"
-  }
-  ["tool-lock"] {
-    glob = List("mise.toml", "mise.*.toml", ".mise.toml", ".config/mise/**", ".tool-versions", "mise.lock", "mise.*.lock")
-    check = "mise lock --check --quiet"
-    fix = "mise lock --quiet"
-  }
-  ["workflows"] {
-    glob = List(
-      ".github/workflows/**",
-      ".github/dependabot.yml",
-      ".github/dependabot.yaml",
-      "**/action.yml",
-      "**/action.yaml"
-    )
-    // cargo-dist generates release.yml and rejects edits to it.
-    exclude = List(".github/workflows/release.yml")
-    check = "jactionlint {{files}}"
-    fix = "jactionlint --fix {{files}}"
-  }
-}
-
-// A push that updates the default branch `refs/remotes/<remote>/HEAD` names, or any push
-// without the git package's settings, whose ruleset requires CI before a merge.
-local remote = "split(hook_args, ' ')[0]"
-local remoteHead = #"\#(remote) + '/HEAD'"#
-local ruled = "exec_ok('test -f .github/settings.yml')"
-local pushesUnguarded =
-  #"!\#(ruled) || exec_ok('git rev-parse -q --verify ' + \#(remoteHead)) && hook_stdin contains (' refs/heads/' + trim(exec('git rev-parse --abbrev-ref ' + \#(remoteHead)))[len(\#(remote)) + 1:] + ' ')"#
-
 local parser = new json.Parser { converters { [Listing] = (it) -> it.toList() } }
-local layers = parser.parse(data).toMap()
 
 local function stepsOf(of: Dynamic): Mapping<String, Config.Step> = new {
   for (step, value in of.toMap()) {
@@ -49,107 +12,203 @@ local function stepsOf(of: Dynamic): Mapping<String, Config.Step> = new {
   }
 }
 
-local function group(name: String): Mapping<String, Config.Step> = stepsOf(layers[name])
-
-local own: Mapping<String, Config.Hook> = new {
-  for (name, hook in layers["hooks"].toMap()) {
+hooks {
+  for (name, hook in parser.parse(data).toMap()) {
     [name] {
       ...hook.toMap().remove("steps").toDynamic()
-      when (hook.toMap().containsKey("steps")) {
-        steps = stepsOf(hook.steps)
-      }
+      steps = stepsOf(hook.steps)
     }
   }
-}
-
-local quick = new Mapping<String, Config.Step> { ...pins; ...group("fast") }
-
-hooks {
-  ["pre-commit"] {
-    fix = true
-    stage = true
-    fail_on_fix = true
-    // Checks read the working tree; stashing untracked files has corrupted worktrees.
-    stash = "none"
-    steps = quick
-  }
-  ["pre-push"] {
-    steps {
-      ["gate"] {
-        step_condition = pushesUnguarded
-        check = "hk check --all"
-      }
-    }
-  }
-  ["check"] {
-    steps = new Mapping<String, Config.Step> { ...quick; ...group("heavy") }
-  }
-  ["fix"] {
-    fix = true
-    steps = new Mapping<String, Config.Step> { ["gens"] = pins["gens"]; ...group("fixers") }
-  }
-  ...own
 }
 
 local data = ###"""
 {
-  "fast": {
-    "clippy": {
-      "check": "cargo clippy --all-targets -- -D warnings",
-      "glob": [
-        "src/**/*.rs",
-        "tests/**/*.rs",
-        "build.rs",
-        "Cargo.toml",
-        "Cargo.lock"
-      ]
-    },
-    "fmt": {
-      "check": "cargo fmt --check",
-      "fix": "cargo fmt",
-      "glob": [
-        "src/**/*.rs",
-        "tests/**/*.rs",
-        "build.rs",
-        "Cargo.toml",
-        "Cargo.lock"
-      ]
+  "check": {
+    "steps": {
+      "clippy": {
+        "check": "cargo clippy --all-targets -- -D warnings",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "fmt": {
+        "check": "cargo fmt --check",
+        "fix": "cargo fmt",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "gens": {
+        "check": "gens sync --check",
+        "fix": "gens sync"
+      },
+      "integration": {
+        "check": "mise run test-integration",
+        "glob": [
+          "src/**/*.rs",
+          "tests/scrut/*.md",
+          "tests/scrut/fixture",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "test": {
+        "check": "cargo nextest run && cargo test --doc",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "tool-lock": {
+        "check": "mise lock --check --quiet",
+        "fix": "mise lock --quiet",
+        "glob": [
+          "mise.toml",
+          "mise.*.toml",
+          ".mise.toml",
+          ".config/mise/**",
+          ".tool-versions",
+          "mise.lock",
+          "mise.*.lock"
+        ]
+      },
+      "workflows": {
+        "check": "arbitre {{files}}",
+        "exclude": [
+          ".github/workflows/release.yml"
+        ],
+        "fix": "arbitre --fix {{files}}",
+        "glob": [
+          ".github/workflows/**",
+          ".github/dependabot.yml",
+          ".github/dependabot.yaml",
+          "**/action.yml",
+          "**/action.yaml"
+        ]
+      }
     }
   },
-  "fixers": {
-    "fmt": {
-      "fix": "cargo fmt",
-      "glob": [
-        "src/**/*.rs",
-        "tests/**/*.rs",
-        "build.rs",
-        "Cargo.toml",
-        "Cargo.lock"
-      ]
+  "fix": {
+    "fix": true,
+    "steps": {
+      "fmt": {
+        "fix": "cargo fmt",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "gens": {
+        "fix": "gens sync"
+      },
+      "tool-lock": {
+        "fix": "mise lock --quiet",
+        "glob": [
+          "mise.toml",
+          "mise.*.toml",
+          ".mise.toml",
+          ".config/mise/**",
+          ".tool-versions",
+          "mise.lock",
+          "mise.*.lock"
+        ]
+      },
+      "workflows": {
+        "exclude": [
+          ".github/workflows/release.yml"
+        ],
+        "fix": "arbitre --fix {{files}}",
+        "glob": [
+          ".github/workflows/**",
+          ".github/dependabot.yml",
+          ".github/dependabot.yaml",
+          "**/action.yml",
+          "**/action.yaml"
+        ]
+      }
     }
   },
-  "heavy": {
-    "integration": {
-      "check": "mise run test-integration",
-      "glob": [
-        "src/**/*.rs",
-        "tests/scrut/*.md",
-        "tests/scrut/fixture",
-        "Cargo.toml",
-        "Cargo.lock"
-      ]
-    },
-    "test": {
-      "check": "cargo nextest run && cargo test --doc",
-      "glob": [
-        "src/**/*.rs",
-        "tests/**/*.rs",
-        "build.rs",
-        "Cargo.toml",
-        "Cargo.lock"
-      ]
+  "pre-commit": {
+    "fail_on_fix": true,
+    "fix": true,
+    "stage": true,
+    "stash": "none",
+    "steps": {
+      "clippy": {
+        "check": "cargo clippy --all-targets -- -D warnings",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "fmt": {
+        "check": "cargo fmt --check",
+        "fix": "cargo fmt",
+        "glob": [
+          "src/**/*.rs",
+          "tests/**/*.rs",
+          "build.rs",
+          "Cargo.toml",
+          "Cargo.lock"
+        ]
+      },
+      "gens": {
+        "check": "gens sync --check",
+        "fix": "gens sync"
+      },
+      "tool-lock": {
+        "check": "mise lock --check --quiet",
+        "fix": "mise lock --quiet",
+        "glob": [
+          "mise.toml",
+          "mise.*.toml",
+          ".mise.toml",
+          ".config/mise/**",
+          ".tool-versions",
+          "mise.lock",
+          "mise.*.lock"
+        ]
+      },
+      "workflows": {
+        "check": "arbitre {{files}}",
+        "exclude": [
+          ".github/workflows/release.yml"
+        ],
+        "fix": "arbitre --fix {{files}}",
+        "glob": [
+          ".github/workflows/**",
+          ".github/dependabot.yml",
+          ".github/dependabot.yaml",
+          "**/action.yml",
+          "**/action.yaml"
+        ]
+      }
     }
   },
-  "hooks": {}
+  "pre-push": {
+    "steps": {
+      "gate": {
+        "check": "hk check --all",
+        "step_condition": "!exec_ok('test -f .github/settings.yml') || exec_ok('git rev-parse -q --verify ' + split(hook_args, ' ')[0] + '/HEAD') && hook_stdin contains (' refs/heads/' + trim(exec('git rev-parse --abbrev-ref ' + split(hook_args, ' ')[0] + '/HEAD'))[len(split(hook_args, ' ')[0]) + 1:] + ' ')"
+      }
+    }
+  }
 }
 """###
