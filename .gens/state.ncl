@@ -17,7 +17,7 @@
     registries = {
       arbitre = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     sources = {
@@ -47,7 +47,7 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     adopted = [
@@ -65,7 +65,7 @@
         "jobs.gate.env.MISE_LOCKED" = { owned = "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf" },
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
-        "jobs.gate.steps" = { owned = "ed3e0e6fd76f9f95647bba0ab5013d764b9f3c4181f5bda15313edc3e5424aef" },
+        "jobs.gate.steps" = { owned = "ca4f30bc09bde863fd2e183d62295e96e7222839fbaf81ae9ba7af3bcb5b177f" },
         "jobs.gate.strategy" = { owned = "374cdd68982bd66d31a13c4a339c6e2ed382affc8dab5c95ccdf65ad1e418890" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
@@ -114,7 +114,7 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     sources = {
@@ -130,7 +130,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     text = {
@@ -180,15 +180,15 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
       hk = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
       mise = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
   },
@@ -196,7 +196,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     text = {
@@ -209,7 +209,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "6e16ba2464e979b78109658761c69867d6ad053a",
+        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
       },
     },
     text = {

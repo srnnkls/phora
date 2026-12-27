@@ -119,20 +119,20 @@ url = "https://github.com/noirbizarre/gh-settings/releases/download/0.3.0/gh-set
 url_api = "https://api.github.com/repos/noirbizarre/gh-settings/releases/assets/515218279"
 
 [[tools."github:srnnkls/gens"]]
-version = "0.4.6"
+version = "0.4.7"
 backend = "github:srnnkls/gens"
-specifiers = ["0.4.6"]
+specifiers = ["0.4.7"]
 
 [tools."github:srnnkls/gens"."platforms.linux-x64"]
-checksum = "sha256:3b211dd95a7b21a39a211994a881c1fe0985e51e118632e4adf6178487c15308"
-url = "https://github.com/srnnkls/gens/releases/download/v0.4.6/gens-x86_64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/946552126"
+checksum = "sha256:4bd31fca469555eb90d8efc9a76a0b3ff79c570b4f2e6ee702d8a416c9a57fac"
+url = "https://github.com/srnnkls/gens/releases/download/v0.4.7/gens-x86_64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/949294553"
 provenance = "github-attestations"
 
 [tools."github:srnnkls/gens"."platforms.macos-arm64"]
-checksum = "sha256:0bbad9153552a0374eeced8445dff48e45ee1dd4fa7fadba996e9d30bdcc5c50"
-url = "https://github.com/srnnkls/gens/releases/download/v0.4.6/gens-aarch64-apple-darwin.tar.xz"
-url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/946552020"
+checksum = "sha256:9ca1c502a98e20c44ca57ba1ba58d832edb8ef3957baf0e3e7c9a3391ea0432b"
+url = "https://github.com/srnnkls/gens/releases/download/v0.4.7/gens-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/srnnkls/gens/releases/assets/949294403"
 provenance = "github-attestations"
 
 [[tools.hk]]
