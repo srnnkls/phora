@@ -17,7 +17,7 @@
     registries = {
       arbitre = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -31,27 +31,49 @@
       entries = {
         "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
-        rulesets = { owned = "a920e78c0d2a6056500d006a4aa81ede8dda5744d66a8d3b0995b9748e61ca69" },
+        "rulesets[name=\"ci\"]" = { owned = "eb8b0f0d421f689aaf2b268ea54e0b012830c0842b61c8cbc4820f84e5c29d8e" },
+        "rulesets[name=\"ci\"].bypass_actors" = { owned = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945" },
+        "rulesets[name=\"ci\"].conditions" = { owned = "e7cd9f1f298c8048e74d304de6f73be077701353caa4cc0c01bd19e0ce5a376a" },
+        "rulesets[name=\"ci\"].enforcement" = { owned = "db0fb2bf5ebc424454c3e11b5ee8bfb43af24a52e561aa49e94143831dc6fd93" },
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]" = { owned = "93cb6910f51f24cd3c4bdc4cb25a543fd547c677da98fceb6dcaf50df9148536" },
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters" = { owned = "876041c54d86c314e72d1c49bac0d85d625538e617b3cb2276bee135a687c4f5" },
+        "rulesets[name=\"ci\"].target" = { owned = "fcce49047e714afffc4f1581b5ce472263ed7631521c9c8d5bcded98d3988d6d" },
         version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       },
       containers = [
         "actions",
+        "rulesets",
+        "rulesets[name=\"ci\"]",
+        "rulesets[name=\"ci\"].rules",
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]",
       ],
     },
     origins = {
       "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.actions.can_approve_pull_request_reviews",
       "actions.default_workflow_permissions" = "gh-settings/gh-settings.actions.default_workflow_permissions",
-      rulesets = "gh-settings/gh-settings.rulesets",
+      "rulesets[name=\"ci\"]" = "gh-settings/gh-settings.rulesets.ci",
+      "rulesets[name=\"ci\"].bypass_actors" = "gh-settings/gh-settings.rulesets.ci.bypass_actors",
+      "rulesets[name=\"ci\"].conditions" = "gh-settings/gh-settings.rulesets.ci.conditions",
+      "rulesets[name=\"ci\"].enforcement" = "gh-settings/gh-settings.rulesets.ci.enforcement",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]" = "gh-settings/gh-settings.rulesets.ci.rules.required_status_checks",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters" = "gh-settings/gh-settings.rulesets.ci.rules.required_status_checks.parameters",
+      "rulesets[name=\"ci\"].target" = "gh-settings/gh-settings.rulesets.ci.target",
       version = "gh-settings/gh-settings.version",
     },
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     adopted = [
-      "rulesets",
+      "rulesets[name=\"ci\"]",
+      "rulesets[name=\"ci\"].bypass_actors",
+      "rulesets[name=\"ci\"].conditions",
+      "rulesets[name=\"ci\"].enforcement",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters",
+      "rulesets[name=\"ci\"].target",
     ],
     created = true,
   },
@@ -65,7 +87,7 @@
         "jobs.gate.env.MISE_LOCKED" = { owned = "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf" },
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
-        "jobs.gate.steps" = { owned = "ca4f30bc09bde863fd2e183d62295e96e7222839fbaf81ae9ba7af3bcb5b177f" },
+        "jobs.gate.steps" = { owned = "12bcc43aad076d95e6dcc62a0f253958eefe9ee88bee9ce06424fd4f0f006f19" },
         "jobs.gate.strategy" = { owned = "374cdd68982bd66d31a13c4a339c6e2ed382affc8dab5c95ccdf65ad1e418890" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
@@ -114,7 +136,7 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -130,7 +152,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -180,15 +202,15 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
       hk = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
       mise = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
   },
@@ -196,11 +218,11 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
-      hash = "39e1bfe3f37d5d59722dffd196a8bb9666022996e53ecfb88b5b9d6127209b30",
+      hash = "b028a8ea993e77276980cb3ced8fa28d1cd347c270259decc9e4c6c90a50d9ee",
       origin = "scrut/scrut.outputs.\"tests/scrut/fixture\"",
       source = 'project,
     },
@@ -209,7 +231,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
